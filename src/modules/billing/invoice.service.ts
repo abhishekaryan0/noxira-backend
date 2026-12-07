@@ -1,6 +1,7 @@
 import { prisma } from "../../config/prisma.js";
 import { ApiError } from "../../utils/api-error.js";
-import { calculateTaxPaise, fromPaise, toPaise } from "../../utils/money.js";
+import { fromPaise, toPaise } from "../../utils/money.js";
+import { pricingEngineService } from "./pricing-engine.service.js";
 import type { InvoiceType, Prisma } from "@prisma/client";
 
 const NOXIRA_HOME_STATE = (process.env.NOXIRA_HOME_STATE || "Karnataka").toLowerCase();
@@ -25,24 +26,13 @@ export const invoiceService = {
       }),
     ]);
 
-    const country = billingAddr?.country || "IN";
-    const customerState = (billingAddr?.state || customer?.state || "").toLowerCase();
-
-    const matched =
-      taxConfigs.find((t) => t.countryCode === country && t.appliesTo === appliesTo) ||
-      taxConfigs.find((t) => t.countryCode === country && t.appliesTo === "ALL") ||
-      taxConfigs.find((t) => t.isDefault) ||
-      null;
-
-    const rate = matched ? Number(matched.rate) : 0;
-    const taxType = matched?.taxType || "GST";
-    const isIntraState = country === "IN" && customerState && customerState === NOXIRA_HOME_STATE;
-
+    const rule = await pricingEngineService.resolveTaxRule(customerId, appliesTo);
     return {
-      rate,
-      taxType,
-      isIntraState,
-      placeOfSupply: billingAddr?.state || customer?.state || "India",
+      rate: rule.rate,
+      taxType: rule.taxType,
+      isInclusive: rule.isInclusive,
+      isIntraState: rule.isIntraState,
+      placeOfSupply: rule.placeOfSupply,
       billingAddress: billingAddr
         ? `${billingAddr.addressLine1}${billingAddr.addressLine2 ? `, ${billingAddr.addressLine2}` : ""}, ${billingAddr.city}, ${billingAddr.state} ${billingAddr.postalCode}`
         : `${customer?.city || ""}, ${customer?.state || ""}`,
@@ -71,19 +61,29 @@ export const invoiceService = {
 
     let subtotalPaise = 0;
     let totalDiscountPaise = 0;
+    let totalTaxablePaise = 0;
     let totalTaxPaise = 0;
+    let grandTotalPaise = 0;
 
     const computedLines = params.lines.map((line) => {
       const grossPaise = Math.round(toPaise(line.unitPrice) * line.quantity);
       const discountPaise = toPaise(line.discount || 0);
-      const taxablePaise = Math.max(0, grossPaise - discountPaise);
+      const netLinePaise = Math.max(0, grossPaise - discountPaise);
       const lineRate = line.taxRate !== undefined ? line.taxRate : taxCtx.rate;
-      const taxPaise = calculateTaxPaise(taxablePaise, lineRate);
-      const lineTotalPaise = taxablePaise + taxPaise;
+
+      const taxCalc = pricingEngineService.calculateTax({
+        amountPaise: netLinePaise,
+        ratePercent: lineRate,
+        isInclusive: taxCtx.isInclusive,
+        taxType: taxCtx.taxType,
+        isIntraState: taxCtx.isIntraState,
+      });
 
       subtotalPaise += grossPaise;
       totalDiscountPaise += discountPaise;
-      totalTaxPaise += taxPaise;
+      totalTaxablePaise += taxCalc.taxablePaise;
+      totalTaxPaise += taxCalc.taxPaise;
+      grandTotalPaise += taxCalc.totalPaise;
 
       return {
         description: line.description,
@@ -91,15 +91,14 @@ export const invoiceService = {
         quantity: line.quantity,
         unitPrice: line.unitPrice,
         discount: fromPaise(discountPaise),
-        taxableValue: fromPaise(taxablePaise),
+        taxableValue: taxCalc.taxableAmount,
         taxRate: lineRate,
-        taxAmount: fromPaise(taxPaise),
-        totalAmount: fromPaise(lineTotalPaise),
+        taxAmount: taxCalc.taxAmount,
+        totalAmount: taxCalc.totalAmount,
       };
     });
 
-    const taxableAmountPaise = Math.max(0, subtotalPaise - totalDiscountPaise);
-    const grandTotalPaise = taxableAmountPaise + totalTaxPaise;
+    const taxableAmountPaise = totalTaxablePaise;
 
     const taxBreakdown =
       taxCtx.taxType === "GST" && taxCtx.rate > 0

@@ -6,6 +6,7 @@ import { ApiError } from "../../utils/api-error.js";
 import { sendSuccess } from "../../utils/api-response.js";
 import { subscriptionService } from "./subscription.service.js";
 import { walletService } from "./wallet.service.js";
+import { pricingEngineService } from "./pricing-engine.service.js";
 import { toPaise } from "../../utils/money.js";
 
 function resolveWorkspaceId(req: Request): string {
@@ -49,6 +50,46 @@ const verifyPaymentSchema = z.object({
 });
 
 export const paymentsController = {
+  async getQuote(req: Request, res: Response, next: NextFunction) {
+    try {
+      const workspaceId = resolveWorkspaceId(req);
+      const input = createOrderSchema.parse(req.body);
+      let quote;
+      if (input.purpose === "SUBSCRIPTION") {
+        if (!input.planKey) throw ApiError.badRequest("planKey is required");
+        quote = await pricingEngineService.calculateSubscriptionPrice(workspaceId, {
+          planKey: input.planKey,
+          billingInterval: input.billingInterval,
+          startTrial: input.startTrial,
+        });
+      } else if (input.purpose === "PLAN_UPGRADE") {
+        const targetPlanKey = input.targetPlanKey || input.planKey;
+        if (!targetPlanKey) throw ApiError.badRequest("targetPlanKey is required");
+        quote = await pricingEngineService.calculateUpgradePrice(workspaceId, {
+          targetPlanKey,
+          billingInterval: input.billingInterval,
+        });
+      } else if (input.purpose === "ADDON_PURCHASE") {
+        if (!input.addOnKey) throw ApiError.badRequest("addOnKey is required");
+        quote = await pricingEngineService.calculateAddOnPrice(workspaceId, {
+          addOnKey: input.addOnKey,
+          quantity: input.quantity,
+        });
+      } else if (input.purpose === "WALLET_RECHARGE") {
+        if (!input.amount) throw ApiError.badRequest("amount is required");
+        quote = await pricingEngineService.calculateWalletRecharge(workspaceId, {
+          amount: input.amount,
+        });
+      } else {
+        if (!input.invoiceId) throw ApiError.badRequest("invoiceId is required");
+        quote = await pricingEngineService.calculateInvoiceTotal(workspaceId, input.invoiceId);
+      }
+      return sendSuccess(res, quote, "Checkout quote calculated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async createOrder(req: Request, res: Response, next: NextFunction) {
     try {
       const workspaceId = resolveWorkspaceId(req);

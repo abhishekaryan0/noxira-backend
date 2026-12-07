@@ -1801,6 +1801,7 @@ model TaxConfiguration {
   stateCode   String?  @map("state_code")
   taxType     String   @default("GST") @map("tax_type")
   rate        Decimal  @db.Decimal(5, 2)
+  isInclusive Boolean  @default(false) @map("is_inclusive")
   appliesTo   String   @default("ALL") @map("applies_to")
   isDefault   Boolean  @default(false) @map("is_default")
   isActive    Boolean  @default(true) @map("is_active")

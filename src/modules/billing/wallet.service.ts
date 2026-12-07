@@ -1,8 +1,9 @@
 import { prisma } from "../../config/prisma.js";
 import { ApiError } from "../../utils/api-error.js";
-import { calculateTaxPaise, fromPaise, toPaise } from "../../utils/money.js";
+import { fromPaise, toPaise } from "../../utils/money.js";
 import { getPaymentGateway } from "./payment-gateway.adapter.js";
 import { invoiceService } from "./invoice.service.js";
+import { pricingEngineService } from "./pricing-engine.service.js";
 import { billingNotificationService } from "./billing-notification.service.js";
 import { usageMeteringService } from "./usage-metering.service.js";
 
@@ -48,9 +49,8 @@ export const walletService = {
     actorId: string,
     input: { amount: number; idempotencyKey?: string },
   ) {
-    if (input.amount < 100) {
-      throw ApiError.badRequest("Minimum wallet recharge amount is ₹100");
-    }
+    const quote = await pricingEngineService.calculateWalletRecharge(workspaceId, { amount: input.amount });
+    const creditAmount = quote.walletCreditAmount ?? input.amount;
 
     const gateway = getPaymentGateway();
     return prisma.$transaction(async (tx) => {
@@ -89,13 +89,13 @@ export const walletService = {
           idempotencyKey: input.idempotencyKey || null,
           metadata: {
             purpose: "WALLET_RECHARGE",
-            baseAmount: input.amount,
+            baseAmount: creditAmount,
             actorId,
           },
         },
       });
 
-      return { invoice, payment, checkout: order.checkoutPayload };
+      return { invoice, payment, checkout: order.checkoutPayload, breakdown: quote };
     });
   },
 
@@ -154,7 +154,10 @@ export const walletService = {
       parts?: number;
     },
   ) {
-    const pricing = await this.resolveUsagePricing(params);
+    const [pricing, rechargeTaxRule] = await Promise.all([
+      this.resolveUsagePricing(params),
+      pricingEngineService.resolveTaxRule(workspaceId, "WALLET_RECHARGE"),
+    ]);
     const units = Math.max(1, params.parts || 1);
 
     const providerCostPerUnit = pricing ? Number(pricing.providerCost) : params.channel === "whatsapp" ? 0.5 : 0.1;
@@ -162,13 +165,20 @@ export const walletService = {
     const customerChargePerUnit = pricing ? Number(pricing.customerPrice) : providerCostPerUnit + markupPerUnit;
     const taxRate = pricing ? Number(pricing.taxRate) : 18;
 
-    const providerCostTotal = fromPaise(Math.round(toPaise(providerCostPerUnit) * units));
-    const markupTotal = fromPaise(Math.round(toPaise(markupPerUnit) * units));
-    const customerChargePaise = Math.round(toPaise(customerChargePerUnit) * units);
-    const taxPaise = calculateTaxPaise(customerChargePaise, taxRate);
-    const totalCharge = fromPaise(customerChargePaise + taxPaise);
-    const customerCharge = fromPaise(customerChargePaise);
-    const taxAmount = fromPaise(taxPaise);
+    const charge = pricingEngineService.calculateCommunicationCharge({
+      providerCostPerUnit,
+      markupPerUnit,
+      customerPricePerUnit: customerChargePerUnit,
+      units,
+      taxRatePercent: taxRate,
+      walletTaxedOnRecharge: rechargeTaxRule.rate > 0,
+    });
+
+    const providerCostTotal = charge.providerCost;
+    const markupTotal = charge.markupAmount;
+    const totalCharge = charge.totalCharge;
+    const customerCharge = charge.customerCharge;
+    const taxAmount = charge.taxAmount;
 
     // Ensure wallet exists before locking
     await this.getOrCreateWallet(workspaceId);

@@ -4,6 +4,7 @@ import { calculateProrationPaise, fromPaise, toPaise } from "../../utils/money.j
 import { entitlementService } from "./entitlement.service.js";
 import { getPaymentGateway } from "./payment-gateway.adapter.js";
 import { invoiceService } from "./invoice.service.js";
+import { pricingEngineService } from "./pricing-engine.service.js";
 import { billingNotificationService } from "./billing-notification.service.js";
 import type { BillingInterval, SubscriptionStatus } from "@prisma/client";
 
@@ -244,6 +245,12 @@ export const subscriptionService = {
                 planVersionId: meta.targetPlanVersionId,
                 billingInterval: meta.targetInterval || sub.billingInterval,
                 unitAmount: meta.targetUnitAmount ?? sub.unitAmount,
+                ...(meta.resetPeriod && meta.newPeriodEnd
+                  ? {
+                      currentPeriodStart: new Date(),
+                      currentPeriodEnd: new Date(meta.newPeriodEnd),
+                    }
+                  : {}),
                 status: "ACTIVE",
                 gracePeriodEnd: null,
               },
@@ -578,47 +585,33 @@ export const subscriptionService = {
     const sub = await entitlementService.getWorkspaceSubscription(workspaceId);
     if (!sub) throw ApiError.notFound("No active subscription found for workspace");
 
-    const targetPlan = await prisma.plan.findFirst({
-      where: { key: input.targetPlanKey, status: "ACTIVE" },
-      include: { versions: { where: { isCurrent: true }, take: 1 } },
+    const quote = await pricingEngineService.calculateUpgradePrice(workspaceId, {
+      targetPlanKey: input.targetPlanKey,
+      billingInterval: input.billingInterval,
     });
-    if (!targetPlan || !targetPlan.versions[0]) {
-      throw ApiError.notFound(`Target plan "${input.targetPlanKey}" not found`);
-    }
-    if (targetPlan.isEnterprise) {
-      throw ApiError.badRequest("Enterprise upgrades must be provisioned by Superadmin.");
-    }
-
-    const targetVersion = targetPlan.versions[0];
-    const targetInterval = input.billingInterval || sub.billingInterval;
-    const targetUnitAmount =
-      targetInterval === "ANNUAL"
-        ? Number(targetVersion.annualPrice)
-        : Number(targetVersion.monthlyPrice);
-
-    const currentUnitPaise = toPaise(sub.unitAmount);
-    const targetUnitPaise = toPaise(targetUnitAmount);
+    const meta = (quote.meta || {}) as {
+      targetPlanId: string;
+      targetPlanVersionId: string;
+      targetUnitAmount: number;
+      resetPeriod: boolean;
+      newPeriodEnd: string;
+    };
+    const targetInterval = (quote.billingInterval || sub.billingInterval) as BillingInterval;
     const now = new Date();
-    const remainingMs = Math.max(0, sub.currentPeriodEnd.getTime() - now.getTime());
-    const totalMs = Math.max(1, sub.currentPeriodEnd.getTime() - sub.currentPeriodStart.getTime());
-
-    const proratedPaise =
-      sub.status === "TRIAL"
-        ? targetUnitPaise
-        : Math.max(0, calculateProrationPaise(targetUnitPaise - currentUnitPaise, remainingMs, totalMs));
-
-    const proratedAmount = fromPaise(proratedPaise);
 
     // If prorated amount is 0 (e.g. complimentary or same price), upgrade immediately
-    if (proratedPaise === 0 || sub.isComplimentary) {
+    if (quote.totalPayablePaise === 0 || sub.isComplimentary) {
       await prisma.$transaction(async (tx) => {
         await tx.subscription.update({
           where: { id: sub.id },
           data: {
-            planId: targetPlan.id,
-            planVersionId: targetVersion.id,
+            planId: meta.targetPlanId,
+            planVersionId: meta.targetPlanVersionId,
             billingInterval: targetInterval,
-            unitAmount: targetUnitAmount,
+            unitAmount: meta.targetUnitAmount,
+            ...(meta.resetPeriod && meta.newPeriodEnd
+              ? { currentPeriodStart: now, currentPeriodEnd: new Date(meta.newPeriodEnd) }
+              : {}),
             status: "ACTIVE",
             scheduledPlanId: null,
             scheduledPlanVersionId: null,
@@ -630,9 +623,9 @@ export const subscriptionService = {
             customerId: workspaceId,
             eventType: "PLAN_UPGRADED",
             fromPlanId: sub.planId,
-            toPlanId: targetPlan.id,
+            toPlanId: meta.targetPlanId,
             fromPlanVersionId: sub.planVersionId,
-            toPlanVersionId: targetVersion.id,
+            toPlanVersionId: meta.targetPlanVersionId,
             actorId,
           },
         });
@@ -648,17 +641,17 @@ export const subscriptionService = {
         customerId: workspaceId,
         invoiceType: "SUBSCRIPTION",
         subscriptionId: sub.id,
-        description: `Upgrade to ${targetPlan.name} (${targetInterval}) - Prorated`,
+        description: quote.title,
         transactionReference: `UPG-${sub.id.slice(0, 8).toUpperCase()}`,
         paymentStatus: "pending",
         billingPeriodStart: now,
-        billingPeriodEnd: sub.currentPeriodEnd,
+        billingPeriodEnd: meta.newPeriodEnd ? new Date(meta.newPeriodEnd) : sub.currentPeriodEnd,
         lines: [
           {
-            description: `Prorated upgrade from ${sub.plan.name} to ${targetPlan.name}`,
+            description: quote.description,
             itemType: "SUBSCRIPTION_UPGRADE",
             quantity: 1,
-            unitPrice: proratedAmount,
+            unitPrice: quote.unitPrice,
           },
         ],
       });
@@ -683,10 +676,12 @@ export const subscriptionService = {
           idempotencyKey: input.idempotencyKey || null,
           metadata: {
             purpose: "UPGRADE",
-            targetPlanId: targetPlan.id,
-            targetPlanVersionId: targetVersion.id,
+            targetPlanId: meta.targetPlanId,
+            targetPlanVersionId: meta.targetPlanVersionId,
             targetInterval,
-            targetUnitAmount,
+            targetUnitAmount: meta.targetUnitAmount,
+            resetPeriod: meta.resetPeriod,
+            newPeriodEnd: meta.newPeriodEnd,
           },
         },
       });
@@ -1217,20 +1212,15 @@ export const subscriptionService = {
    * Create a Razorpay order for an existing unpaid/pending invoice.
    */
   async initiateInvoicePayment(workspaceId: string, invoiceId: string) {
+    const quote = await pricingEngineService.calculateInvoiceTotal(workspaceId, invoiceId);
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, customerId: workspaceId },
     });
     if (!invoice) throw ApiError.notFound("Invoice not found");
-    if (invoice.paymentStatus === "paid") {
-      throw ApiError.conflict("Invoice is already paid");
-    }
 
-    const totalPaise = toPaise(Number(invoice.totalAmount));
-    if (totalPaise < 100) {
-      throw ApiError.badRequest("Invoice payable amount must be at least ₹1.00 (100 paise)");
-    }
+    const totalPaise = quote.totalPayablePaise;
 
-    // Reuse an existing pending Razorpay payment for this invoice if present
+    // Reuse an existing pending Razorpay payment for this invoice if amount matches
     const existingPending = await prisma.payment.findFirst({
       where: {
         customerId: workspaceId,
@@ -1241,7 +1231,12 @@ export const subscriptionService = {
       orderBy: { createdAt: "desc" },
     });
 
-    if (existingPending && existingPending.gatewayOrderId && !existingPending.gatewayOrderId.startsWith("order_unconfigured_")) {
+    if (
+      existingPending &&
+      existingPending.gatewayOrderId &&
+      !existingPending.gatewayOrderId.startsWith("order_unconfigured_") &&
+      toPaise(existingPending.amount) === totalPaise
+    ) {
       return {
         invoice,
         payment: existingPending,
@@ -1274,7 +1269,7 @@ export const subscriptionService = {
         invoiceId: invoice.id,
         gatewayProvider: order.provider,
         gatewayOrderId: order.gatewayOrderId,
-        amount: Number(invoice.totalAmount),
+        amount: quote.totalPayable,
         currency: invoice.currency || "INR",
         status: "PENDING",
         metadata: {
@@ -1350,45 +1345,60 @@ export const subscriptionService = {
       throw ApiError.badRequest(`Payment in status ${payment.status} cannot be refunded`);
     }
 
-    const remainingPaise = toPaise(Number(payment.amount)) - toPaise(Number(payment.refundedAmount));
-    const refundPaise = amountRupees ? toPaise(amountRupees) : remainingPaise;
-    if (refundPaise < 100 || refundPaise > remainingPaise) {
-      throw ApiError.badRequest("Invalid refund amount");
-    }
-
-    const gateway = getPaymentGateway(payment.gatewayProvider);
-    const refundRes = await gateway.refundPayment(payment.gatewayPaymentId, refundPaise, reason);
-
-    const nextRefundedPaise = toPaise(Number(payment.refundedAmount)) + refundPaise;
-    const totalPaise = toPaise(Number(payment.amount));
-    const nextStatus = nextRefundedPaise >= totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED";
-
-    const updated = await prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        refundedAmount: fromPaise(nextRefundedPaise),
-        status: nextStatus,
-        metadata: {
-          ...((payment.metadata as Record<string, unknown>) || {}),
-          lastRefundId: refundRes.refundId,
-          lastRefundReason: reason || null,
-        },
-      },
+    const calc = pricingEngineService.calculateRefundAmount({
+      originalAmount: Number(payment.amount),
+      alreadyRefunded: Number(payment.refundedAmount),
+      requestedAmount: amountRupees,
     });
 
-    await prisma.auditLog.create({
-      data: {
-        userId: actorId,
-        customerId: payment.customerId,
-        action: "PAYMENT_REFUNDED",
-        resource: "Payment",
-        resourceId: payment.id,
-        details: JSON.stringify({
-          refundId: refundRes.refundId,
-          refundAmount: fromPaise(refundPaise),
-          reason: reason || null,
-        }),
-      },
+    const gateway = getPaymentGateway(payment.gatewayProvider);
+    const refundRes = await gateway.refundPayment(payment.gatewayPaymentId, calc.refundPaise, reason);
+
+    const nextRefundedPaise = toPaise(Number(payment.refundedAmount)) + calc.refundPaise;
+    const nextStatus = calc.isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED";
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const p = await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          refundedAmount: fromPaise(nextRefundedPaise),
+          status: nextStatus,
+          metadata: {
+            ...((payment.metadata as Record<string, unknown>) || {}),
+            lastRefundId: refundRes.refundId,
+            lastRefundReason: reason || null,
+            lastRefundStatus: refundRes.status,
+          },
+        },
+      });
+
+      await tx.billingAdjustment.create({
+        data: {
+          customerId: payment.customerId,
+          invoiceId: payment.invoiceId,
+          type: "REFUND",
+          amount: calc.refundAmount,
+          reason: reason || `Razorpay refund ${refundRes.refundId}`,
+          actorId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actorId,
+          customerId: payment.customerId,
+          action: "PAYMENT_REFUNDED",
+          resource: "Payment",
+          resourceId: payment.id,
+          details: JSON.stringify({
+            refundId: refundRes.refundId,
+            refundAmount: calc.refundAmount,
+            reason: reason || null,
+          }),
+        },
+      });
+
+      return p;
     });
 
     return { payment: updated, refund: refundRes };

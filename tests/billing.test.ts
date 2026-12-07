@@ -233,3 +233,74 @@ test("entitlement middleware blocks locked features and over-limit requests on b
     entitlementService.enforceLimit = origEnforceLimit;
   }
 });
+
+test("pricingEngineService handles tax-exclusive, tax-inclusive, and GST splits accurately", async () => {
+  const { pricingEngineService } = await import("../src/modules/billing/pricing-engine.service.js");
+
+  // Tax-exclusive 18% GST on ₹2,499 (Growth Plan), inter-state IGST
+  const excl = pricingEngineService.calculateTax({
+    amountPaise: 249900,
+    ratePercent: 18,
+    isInclusive: false,
+    isIntraState: false,
+  });
+  assert.equal(excl.taxableAmount, 2499);
+  assert.equal(excl.taxAmount, 449.82);
+  assert.equal(excl.totalAmount, 2948.82);
+  assert.equal((excl.breakdown as any).igstAmount, 449.82);
+
+  // Tax-inclusive 18% GST on ₹1,180, intra-state CGST+SGST
+  const incl = pricingEngineService.calculateTax({
+    amountPaise: 118000,
+    ratePercent: 18,
+    isInclusive: true,
+    isIntraState: true,
+  });
+  assert.equal(incl.taxableAmount, 1000);
+  assert.equal(incl.taxAmount, 180);
+  assert.equal(incl.totalAmount, 1180);
+  assert.equal((incl.breakdown as any).cgstAmount, 90);
+  assert.equal((incl.breakdown as any).sgstAmount, 90);
+});
+
+test("pricingEngineService prevents double taxation on wallet-funded communication usage", async () => {
+  const { pricingEngineService } = await import("../src/modules/billing/pricing-engine.service.js");
+
+  // Wallet recharge already collected GST -> usage deduction must be 0% tax
+  const noDoubleTax = pricingEngineService.calculateCommunicationCharge({
+    providerCostPerUnit: 0.72,
+    markupPerUnit: 0.13,
+    customerPricePerUnit: 0.85,
+    units: 10,
+    taxRatePercent: 18,
+    walletTaxedOnRecharge: true,
+  });
+  assert.equal(noDoubleTax.customerCharge, 8.5);
+  assert.equal(noDoubleTax.taxAmount, 0);
+  assert.equal(noDoubleTax.totalCharge, 8.5);
+  assert.equal(noDoubleTax.providerCost, 7.2);
+  assert.equal(noDoubleTax.markupAmount, 1.3);
+});
+
+test("pricingEngineService validates refund bounds and rejects over-refunds", async () => {
+  const { pricingEngineService } = await import("../src/modules/billing/pricing-engine.service.js");
+
+  const partial = pricingEngineService.calculateRefundAmount({
+    originalAmount: 1180,
+    alreadyRefunded: 0,
+    requestedAmount: 500,
+  });
+  assert.equal(partial.refundAmount, 500);
+  assert.equal(partial.remainingAfterRefund, 680);
+  assert.equal(partial.isFullRefund, false);
+
+  assert.throws(
+    () =>
+      pricingEngineService.calculateRefundAmount({
+        originalAmount: 1180,
+        alreadyRefunded: 500,
+        requestedAmount: 700,
+      }),
+    (err: any) => err instanceof ApiError && err.statusCode === 400,
+  );
+});
