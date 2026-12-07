@@ -11,7 +11,9 @@ const server = app.listen(env.PORT, () => {
   logger.info(`Smsunmukt Backend API running on http://localhost:${env.PORT} [${env.NODE_ENV}]`);
   if (env.NODE_ENV !== "test") {
     startBillingJobs();
-    void telegramWorkerService.startTelegramWorkers();
+    void telegramWorkerService.startTelegramWorkers().catch((err) => {
+      logger.error({ err: (err as Error).message }, "Failed to start Telegram MTProto workers");
+    });
   }
 });
 
