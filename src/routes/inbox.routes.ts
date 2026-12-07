@@ -1,0 +1,54 @@
+import { Router } from "express";
+import { requireAuth, resolveTenantCustomerId } from "../middleware/auth.middleware.js";
+import { requirePermissions } from "../middleware/rbac.middleware.js";
+import { inboxController } from "../controllers/inbox.controller.js";
+import { realtimeBus } from "../utils/realtime-bus.js";
+
+const router = Router();
+router.use(requireAuth);
+
+router.get("/inbox/events", (req, res) => {
+  const customerId = resolveTenantCustomerId(
+    req,
+    typeof req.query.customerId === "string" ? req.query.customerId : undefined,
+  );
+  if (!customerId) {
+    return res.status(400).json({ success: false, error: "Customer context required" });
+  }
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.flushHeaders?.();
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+  const heartbeat = setInterval(() => {
+    res.write(`: ping\n\n`);
+  }, 25000);
+
+  const unsubscribe = realtimeBus.subscribeInbox(customerId, (evt) => {
+    res.write(`event: ${evt.event}\ndata: ${JSON.stringify(evt.payload)}\n\n`);
+  });
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+    res.end();
+  });
+});
+
+router.get("/conversations", inboxController.listConversations);
+router.post("/conversations/:id/messages", inboxController.sendMessage);
+router.patch("/conversations/:id/status", requirePermissions("inbox.resolve"), inboxController.updateStatus);
+router.patch("/conversations/:id/assign", requirePermissions("inbox.assign"), inboxController.assignAgent);
+router.patch("/conversations/:id/tags", inboxController.updateTags);
+router.post("/conversations/:id/notes", inboxController.addNote);
+
+router.get("/saved-replies", inboxController.listSavedReplies);
+router.post("/saved-replies", inboxController.createSavedReply);
+router.delete("/saved-replies/:id", inboxController.deleteSavedReply);
+
+router.get("/teams", inboxController.listTeam);
+router.post("/teams", inboxController.addTeamMember);
+router.patch("/teams/:id/status", inboxController.updateTeamStatus);
+
+export default router;

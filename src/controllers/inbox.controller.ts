@@ -1,0 +1,250 @@
+import type { NextFunction, Request, Response } from "express";
+import { z } from "zod";
+import { inboxService } from "../services/inbox.service.js";
+import { resolveTenantCustomerId } from "../middleware/auth.middleware.js";
+import { ApiError } from "../utils/api-error.js";
+import { sendSuccess } from "../utils/api-response.js";
+
+function getAccessScope(req: Request) {
+  const role = req.user?.workspaceRole;
+  const userTeams = Array.from(
+    new Set([...(req.user?.teamIds || []), ...(req.user?.teamId ? [req.user.teamId] : [])]),
+  );
+  if (role === "AGENT") {
+    return {
+      requiredAssigneeId: req.user?.teamMemberId || "00000000-0000-0000-0000-000000000000",
+      restrictedTeamIds: userTeams,
+      canViewTeam: Boolean(req.user?.permissions.includes("inbox.view_team")),
+    };
+  }
+  if (role === "MANAGER" && !req.user?.permissions.includes("inbox.view_all")) {
+    return {
+      restrictedTeamIds: userTeams,
+      canViewTeam: true,
+    };
+  }
+  return {};
+}
+
+export const inboxController = {
+  async listConversations(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(
+        req,
+        typeof req.query.customerId === "string" ? req.query.customerId : undefined,
+      );
+      const scope = getAccessScope(req);
+      const items = await inboxService.listConversations(customerId, {
+        channelType: typeof req.query.channelType === "string" ? req.query.channelType : undefined,
+        channelId: typeof req.query.channelId === "string" ? req.query.channelId : undefined,
+        teamId: typeof req.query.teamId === "string" ? req.query.teamId : undefined,
+        status: typeof req.query.status === "string" ? req.query.status : undefined,
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        ...scope,
+        assignedToId: scope.requiredAssigneeId,
+      });
+      return sendSuccess(res, items, "Conversations retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async sendMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const input = z
+        .object({
+          content: z.string().min(1).max(4000),
+          isInternalNote: z.boolean().optional(),
+          attachments: z.array(z.unknown()).optional(),
+        })
+        .parse(req.body);
+      const msg = await inboxService.sendMessage(
+        String(req.params.id),
+        customerId,
+        {
+          ...input,
+          senderName: req.user!.name,
+        },
+        getAccessScope(req),
+      );
+      return sendSuccess(res, msg, "Message sent", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { status } = z.object({ status: z.enum(["OPEN", "UNREAD", "RESOLVED"]) }).parse(req.body);
+      const updated = await inboxService.updateStatus(
+        String(req.params.id),
+        customerId,
+        status,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, updated, "Conversation status updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async assignAgent(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { agentId, agentName } = z
+        .object({ agentId: z.string().nullable().optional(), agentName: z.string().min(1) })
+        .parse(req.body);
+      const updated = await inboxService.assignAgent(
+        String(req.params.id),
+        customerId,
+        agentId ?? null,
+        agentName,
+      );
+      return sendSuccess(res, updated, "Conversation assigned");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateTags(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { tags } = z.object({ tags: z.array(z.string()) }).parse(req.body);
+      const updated = await inboxService.updateTags(
+        String(req.params.id),
+        customerId,
+        tags,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, updated, "Tags updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async addNote(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { content } = z.object({ content: z.string().min(1).max(2000) }).parse(req.body);
+      const note = await inboxService.addInternalNote(
+        String(req.params.id),
+        customerId,
+        req.user!.name,
+        content,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, note, "Internal note added", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listSavedReplies(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const items = await inboxService.listSavedReplies(customerId);
+      return sendSuccess(res, items, "Saved replies retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async createSavedReply(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = z
+        .object({
+          customerId: z.string().optional(),
+          title: z.string().min(1).max(100),
+          shortcut: z.string().min(1).max(40),
+          content: z.string().min(1).max(2000),
+          category: z.enum(["Greeting", "Support", "Billing", "Sales", "FAQ"]).default("Greeting"),
+        })
+        .parse(req.body);
+      const customerId = resolveTenantCustomerId(req, input.customerId);
+      if (!customerId) throw ApiError.badRequest("customerId is required");
+      const item = await inboxService.createSavedReply(customerId, input);
+      return sendSuccess(res, item, "Saved reply created", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async deleteSavedReply(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const result = await inboxService.deleteSavedReply(String(req.params.id), customerId);
+      return sendSuccess(res, result, "Saved reply deleted");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async listTeam(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const items = await inboxService.listTeamMembers(customerId);
+      return sendSuccess(res, items, "Team members retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async addTeamMember(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = z
+        .object({
+          customerId: z.string().optional(),
+          name: z.string().min(2).max(100),
+          email: z.string().email(),
+          role: z.enum(["admin", "manager", "agent"]).default("agent"),
+          channels: z.array(z.enum(["whatsapp", "messenger", "instagram", "telegram"])).default(["whatsapp"]),
+        })
+        .parse(req.body);
+      const customerId = resolveTenantCustomerId(req, input.customerId);
+      if (!customerId) throw ApiError.badRequest("customerId is required");
+      const member = await inboxService.addTeamMember(customerId, input);
+      return sendSuccess(res, member, "Team member added", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateTeamStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { status } = z.object({ status: z.enum(["online", "away", "offline"]) }).parse(req.body);
+      const updated = await inboxService.updateTeamMemberStatus(String(req.params.id), customerId, status);
+      return sendSuccess(res, updated, "Team member status updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async handleSocialWebhook(req: Request, res: Response, next: NextFunction) {
+    try {
+      const provider = String(req.params.provider || "").toUpperCase();
+      if (!["WHATSAPP", "MESSENGER", "INSTAGRAM", "TELEGRAM", "WEBSITE_CHAT"].includes(provider)) {
+        throw ApiError.badRequest("Unsupported social webhook provider");
+      }
+      const input = z
+        .object({
+          providerAccountId: z.string().min(1),
+          providerMessageId: z.string().min(1),
+          senderIdentifier: z.string().min(1),
+          senderName: z.string().min(1).default("Customer"),
+          content: z.string().min(1).max(4000),
+        })
+        .parse(req.body);
+
+      const result = await inboxService.ingestIncomingMessage({
+        channelType: provider as any,
+        ...input,
+      });
+      return sendSuccess(res, result, result.deduplicated ? "Duplicate event ignored" : "Message ingested", 200);
+    } catch (err) {
+      next(err);
+    }
+  },
+};
