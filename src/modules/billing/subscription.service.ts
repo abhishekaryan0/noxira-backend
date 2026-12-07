@@ -367,16 +367,22 @@ export const subscriptionService = {
   async verifyClientPayment(
     workspaceId: string,
     input: {
-      paymentId: string;
+      paymentId?: string;
       gatewayOrderId: string;
       gatewayPaymentId: string;
       gatewaySignature: string;
     },
   ) {
     const payment = await prisma.payment.findFirst({
-      where: { id: input.paymentId, customerId: workspaceId },
+      where: input.paymentId
+        ? { id: input.paymentId, customerId: workspaceId }
+        : { gatewayOrderId: input.gatewayOrderId, customerId: workspaceId },
     });
-    if (!payment) throw ApiError.notFound("Payment not found");
+    if (!payment) throw ApiError.notFound("Payment record not found for this workspace");
+
+    if (payment.gatewayOrderId && payment.gatewayOrderId !== input.gatewayOrderId) {
+      throw ApiError.badRequest("Order ID does not match the pending payment record");
+    }
 
     const gateway = getPaymentGateway(payment.gatewayProvider);
     const valid = gateway.verifyPaymentSignature({
@@ -389,7 +395,28 @@ export const subscriptionService = {
       throw ApiError.badRequest("Invalid payment signature. Payment cannot be verified.");
     }
 
-    return this.activateSubscriptionFromVerifiedPayment(payment.id, input.gatewayPaymentId);
+    let method: string | undefined;
+    if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+      try {
+        const snapshot = await gateway.fetchPayment(input.gatewayPaymentId);
+        if (snapshot.orderId && snapshot.orderId !== input.gatewayOrderId) {
+          throw ApiError.badRequest("Gateway payment order mismatch");
+        }
+        const expectedPaise = toPaise(Number(payment.amount));
+        if (snapshot.amountPaise !== expectedPaise || snapshot.currency !== payment.currency) {
+          throw ApiError.badRequest("Paid amount or currency does not match order");
+        }
+        if (snapshot.status === "failed") {
+          throw ApiError.badRequest(snapshot.errorDescription || "Payment failed at Razorpay");
+        }
+        method = snapshot.method;
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        // If Razorpay fetch fails transiently, HMAC signature was already verified timing-safely.
+      }
+    }
+
+    return this.activateSubscriptionFromVerifiedPayment(payment.id, input.gatewayPaymentId, method);
   },
 
   async handleGatewayWebhook(params: {
@@ -432,11 +459,35 @@ export const subscriptionService = {
     }
 
     try {
-      const entity = params.payload?.payload?.payment?.entity || params.payload?.data || {};
-      const gatewayOrderId = entity.order_id as string | undefined;
-      const gatewayPaymentId = entity.id as string | undefined;
+      const paymentEntity = params.payload?.payload?.payment?.entity || params.payload?.data || {};
+      const orderEntity = params.payload?.payload?.order?.entity || {};
+      const refundEntity = params.payload?.payload?.refund?.entity || {};
 
-      if (params.eventType === "payment.captured" || params.eventType === "payment.paid") {
+      const gatewayOrderId = (paymentEntity.order_id || orderEntity.id) as string | undefined;
+      const gatewayPaymentId = (paymentEntity.id || refundEntity.payment_id) as string | undefined;
+
+      if (params.eventType === "payment.authorized") {
+        if (gatewayOrderId) {
+          const payment = await prisma.payment.findFirst({ where: { gatewayOrderId } });
+          if (payment && payment.status === "PENDING") {
+            await prisma.payment.update({
+              where: { id: payment.id },
+              data: {
+                gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId,
+                paymentMethod: paymentEntity.method || payment.paymentMethod,
+                metadata: {
+                  ...((payment.metadata as Record<string, unknown>) || {}),
+                  authorizedAt: new Date().toISOString(),
+                },
+              },
+            });
+          }
+        }
+      } else if (
+        params.eventType === "payment.captured" ||
+        params.eventType === "payment.paid" ||
+        params.eventType === "order.paid"
+      ) {
         if (gatewayOrderId && gatewayPaymentId) {
           const payment = await prisma.payment.findFirst({
             where: { gatewayOrderId },
@@ -445,7 +496,7 @@ export const subscriptionService = {
             await this.activateSubscriptionFromVerifiedPayment(
               payment.id,
               gatewayPaymentId,
-              entity.method,
+              paymentEntity.method,
             );
           }
         }
@@ -459,7 +510,8 @@ export const subscriptionService = {
               where: { id: payment.id },
               data: {
                 status: "FAILED",
-                failureReason: entity.error_description || "Payment failed at gateway",
+                gatewayPaymentId: gatewayPaymentId || payment.gatewayPaymentId,
+                failureReason: paymentEntity.error_description || "Payment failed at gateway",
               },
             });
             await billingNotificationService.notify({
@@ -468,6 +520,31 @@ export const subscriptionService = {
               title: "Payment failed",
               message: `Your payment of ₹${Number(payment.amount).toFixed(2)} failed. Please retry or update your payment method.`,
               dedupeKey: `pay-fail:${params.eventId}`,
+            });
+          }
+        }
+      } else if (params.eventType === "refund.created" || params.eventType === "refund.processed") {
+        const targetPaymentId = refundEntity.payment_id as string | undefined;
+        if (targetPaymentId) {
+          const payment = await prisma.payment.findFirst({
+            where: { gatewayPaymentId: targetPaymentId },
+          });
+          if (payment) {
+            const refundPaise = Number(refundEntity.amount || 0);
+            const totalPaise = toPaise(Number(payment.amount));
+            const nextRefundedPaise = Math.min(totalPaise, toPaise(Number(payment.refundedAmount)) + refundPaise);
+            const nextStatus = nextRefundedPaise >= totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED";
+            await prisma.payment.update({
+              where: { id: payment.id },
+              data: {
+                refundedAmount: fromPaise(nextRefundedPaise),
+                status: nextStatus,
+                metadata: {
+                  ...((payment.metadata as Record<string, unknown>) || {}),
+                  lastRefundId: refundEntity.id,
+                  lastRefundStatus: refundEntity.status,
+                },
+              },
             });
           }
         }
@@ -1134,5 +1211,186 @@ export const subscriptionService = {
     }
 
     return summary;
+  },
+
+  /**
+   * Create a Razorpay order for an existing unpaid/pending invoice.
+   */
+  async initiateInvoicePayment(workspaceId: string, invoiceId: string) {
+    const invoice = await prisma.invoice.findFirst({
+      where: { id: invoiceId, customerId: workspaceId },
+    });
+    if (!invoice) throw ApiError.notFound("Invoice not found");
+    if (invoice.paymentStatus === "paid") {
+      throw ApiError.conflict("Invoice is already paid");
+    }
+
+    const totalPaise = toPaise(Number(invoice.totalAmount));
+    if (totalPaise < 100) {
+      throw ApiError.badRequest("Invoice payable amount must be at least ₹1.00 (100 paise)");
+    }
+
+    // Reuse an existing pending Razorpay payment for this invoice if present
+    const existingPending = await prisma.payment.findFirst({
+      where: {
+        customerId: workspaceId,
+        invoiceId: invoice.id,
+        status: "PENDING",
+        gatewayOrderId: { not: null },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (existingPending && existingPending.gatewayOrderId && !existingPending.gatewayOrderId.startsWith("order_unconfigured_")) {
+      return {
+        invoice,
+        payment: existingPending,
+        checkout: {
+          configured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+          keyId: process.env.RAZORPAY_KEY_ID || null,
+          orderId: existingPending.gatewayOrderId,
+          amountPaise: totalPaise,
+          currency: existingPending.currency,
+        },
+      };
+    }
+
+    const gateway = getPaymentGateway("razorpay");
+    const order = await gateway.createPaymentOrder({
+      amountPaise: totalPaise,
+      currency: invoice.currency || "INR",
+      receipt: invoice.invoiceNumber,
+      notes: {
+        purpose: "INVOICE_PAYMENT",
+        workspaceId,
+        invoiceId: invoice.id,
+      },
+    });
+
+    const payment = await prisma.payment.create({
+      data: {
+        customerId: workspaceId,
+        subscriptionId: invoice.subscriptionId,
+        invoiceId: invoice.id,
+        gatewayProvider: order.provider,
+        gatewayOrderId: order.gatewayOrderId,
+        amount: Number(invoice.totalAmount),
+        currency: invoice.currency || "INR",
+        status: "PENDING",
+        metadata: {
+          purpose: "INVOICE_PAYMENT",
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+        },
+      },
+    });
+
+    return { invoice, payment, checkout: order.checkoutPayload };
+  },
+
+  /**
+   * Superadmin: Fetch live status from Razorpay and reconcile a pending/failed payment.
+   */
+  async reconcileAdminPayment(paymentId: string, actorId: string) {
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment) throw ApiError.notFound("Payment not found");
+    if (!payment.gatewayOrderId) {
+      throw ApiError.badRequest("Payment has no Razorpay order ID to reconcile");
+    }
+
+    const gateway = getPaymentGateway(payment.gatewayProvider);
+    const payments = await gateway.fetchOrderPayments(payment.gatewayOrderId);
+    const captured = payments.find((p) => p.status === "captured" || p.status === "authorized");
+
+    if (!captured) {
+      return { reconciled: false, status: payment.status, gatewayPayments: payments };
+    }
+
+    if (captured.status === "captured") {
+      const res = await this.activateSubscriptionFromVerifiedPayment(
+        payment.id,
+        captured.id,
+        captured.method,
+      );
+      await prisma.auditLog.create({
+        data: {
+          userId: actorId,
+          customerId: payment.customerId,
+          action: "PAYMENT_RECONCILED",
+          resource: "Payment",
+          resourceId: payment.id,
+          details: JSON.stringify({ gatewayOrderId: payment.gatewayOrderId, gatewayPaymentId: captured.id }),
+        },
+      });
+      return { reconciled: true, alreadyProcessed: res.alreadyProcessed, gatewayPaymentId: captured.id };
+    }
+
+    return {
+      reconciled: false,
+      status: "AUTHORIZED_NOT_CAPTURED",
+      gatewayPaymentId: captured.id,
+    };
+  },
+
+  /**
+   * Superadmin: Issue a full or partial refund via Razorpay SDK and record audit log.
+   */
+  async refundAdminPayment(
+    paymentId: string,
+    amountRupees: number | undefined,
+    reason: string | undefined,
+    actorId: string,
+  ) {
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId } });
+    if (!payment) throw ApiError.notFound("Payment not found");
+    if (!payment.gatewayPaymentId) {
+      throw ApiError.badRequest("Cannot refund a payment without a captured gateway payment ID");
+    }
+    if (payment.status !== "CAPTURED" && payment.status !== "PARTIALLY_REFUNDED") {
+      throw ApiError.badRequest(`Payment in status ${payment.status} cannot be refunded`);
+    }
+
+    const remainingPaise = toPaise(Number(payment.amount)) - toPaise(Number(payment.refundedAmount));
+    const refundPaise = amountRupees ? toPaise(amountRupees) : remainingPaise;
+    if (refundPaise < 100 || refundPaise > remainingPaise) {
+      throw ApiError.badRequest("Invalid refund amount");
+    }
+
+    const gateway = getPaymentGateway(payment.gatewayProvider);
+    const refundRes = await gateway.refundPayment(payment.gatewayPaymentId, refundPaise, reason);
+
+    const nextRefundedPaise = toPaise(Number(payment.refundedAmount)) + refundPaise;
+    const totalPaise = toPaise(Number(payment.amount));
+    const nextStatus = nextRefundedPaise >= totalPaise ? "REFUNDED" : "PARTIALLY_REFUNDED";
+
+    const updated = await prisma.payment.update({
+      where: { id: payment.id },
+      data: {
+        refundedAmount: fromPaise(nextRefundedPaise),
+        status: nextStatus,
+        metadata: {
+          ...((payment.metadata as Record<string, unknown>) || {}),
+          lastRefundId: refundRes.refundId,
+          lastRefundReason: reason || null,
+        },
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: actorId,
+        customerId: payment.customerId,
+        action: "PAYMENT_REFUNDED",
+        resource: "Payment",
+        resourceId: payment.id,
+        details: JSON.stringify({
+          refundId: refundRes.refundId,
+          refundAmount: fromPaise(refundPaise),
+          reason: reason || null,
+        }),
+      },
+    });
+
+    return { payment: updated, refund: refundRes };
   },
 };

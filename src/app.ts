@@ -32,6 +32,7 @@ import {
   workspaceSubscriptionRouter,
   adminBillingRouter,
 } from "./modules/billing/subscription.routes.js";
+import { paymentsRouter } from "./modules/billing/payments.routes.js";
 
 export function createApp() {
   const app = express();
@@ -56,7 +57,11 @@ export function createApp() {
     express.json({
       limit: "6mb",
       verify: (req: any, _res, buf) => {
-        if (req.originalUrl?.startsWith("/api/v1/webhooks/payments")) {
+        if (
+          req.originalUrl?.startsWith("/api/v1/webhooks/payments") ||
+          req.originalUrl?.startsWith("/api/v1/payments/webhook") ||
+          req.originalUrl?.startsWith("/api/payments/webhook")
+        ) {
           req.rawBody = buf.toString("utf8");
         }
       },
@@ -117,6 +122,8 @@ export function createApp() {
   app.use("/api/v1/public/team-invitations", publicTeamInviteRouter);
   app.use("/api/v1/public", publicPlansRouter);
   app.use("/api/v1/webhooks/payments", paymentWebhookRouter);
+  app.use("/api/v1/payments", paymentsRouter);
+  app.use("/api/payments", paymentsRouter);
   app.use("/api/v1/subscription", workspaceSubscriptionRouter);
   app.use("/api/v1/admin/billing", adminBillingRouter);
 

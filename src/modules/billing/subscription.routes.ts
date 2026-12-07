@@ -65,6 +65,8 @@ adminBillingRouter.get("/dashboard-metrics", subscriptionController.adminDashboa
 adminBillingRouter.get("/customers/:customerId/detail", subscriptionController.adminCustomerDetail);
 adminBillingRouter.post("/customers/:customerId/extend-trial", subscriptionController.adminExtendTrial);
 adminBillingRouter.get("/payments-invoices", subscriptionController.adminPaymentsAndInvoices);
+adminBillingRouter.post("/payments/:paymentId/reconcile", subscriptionController.adminReconcilePayment);
+adminBillingRouter.post("/payments/:paymentId/refund", subscriptionController.adminRefundPayment);
 adminBillingRouter.get("/audit-logs", subscriptionController.adminAuditLogs);
 adminBillingRouter.get("/settings", subscriptionController.adminGetPlatformSettings);
 adminBillingRouter.put("/settings", subscriptionController.adminUpdatePlatformSettings);

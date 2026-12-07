@@ -18,6 +18,10 @@ const envSchema = z.object({
   ADMIN_PASSWORD: z.string().min(6).default("Admin@2026"),
   ADMIN_NAME: z.string().default("Super Administrator"),
   REMOVE_BG_API_KEY: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional().default(""),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(""),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(""),
+  RAZORPAY_ENVIRONMENT: z.enum(["test", "live"]).default("test"),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import Razorpay from "razorpay";
 
 export interface GatewayCustomerInput {
   customerId: string;
@@ -28,19 +29,30 @@ export interface GatewayVerifyPaymentInput {
   gatewaySignature: string;
 }
 
+export interface GatewayPaymentSnapshot {
+  id: string;
+  orderId?: string;
+  amountPaise: number;
+  currency: string;
+  status: string;
+  method?: string;
+  errorDescription?: string;
+}
+
 export interface PaymentGatewayAdapter {
   readonly providerName: string;
   createCustomer(input: GatewayCustomerInput): Promise<{ gatewayCustomerId: string }>;
   createPaymentOrder(input: GatewayOrderInput): Promise<GatewayOrderResult>;
   verifyPaymentSignature(input: GatewayVerifyPaymentInput): boolean;
   verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean;
+  fetchPayment(gatewayPaymentId: string): Promise<GatewayPaymentSnapshot>;
+  fetchOrderPayments(gatewayOrderId: string): Promise<GatewayPaymentSnapshot[]>;
   refundPayment(gatewayPaymentId: string, amountPaise: number, reason?: string): Promise<{ refundId: string; status: string }>;
 }
 
 /**
- * Razorpay adapter using official HMAC-SHA256 verification and REST API.
- * Falls back cleanly to a clear configuration error if RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set,
- * while supporting deterministic HMAC verification in test environments.
+ * Razorpay adapter powered by the official Razorpay Node.js SDK and timing-safe HMAC-SHA256 verification.
+ * Never hardcodes credentials; reads RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, and RAZORPAY_WEBHOOK_SECRET from env.
  */
 export class RazorpayGatewayAdapter implements PaymentGatewayAdapter {
   readonly providerName = "razorpay";
@@ -57,36 +69,36 @@ export class RazorpayGatewayAdapter implements PaymentGatewayAdapter {
     return process.env.RAZORPAY_WEBHOOK_SECRET || this.keySecret;
   }
 
+  private getClient(): Razorpay {
+    if (!this.keyId || !this.keySecret) {
+      throw new Error("Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured.");
+    }
+    return new Razorpay({
+      key_id: this.keyId,
+      key_secret: this.keySecret,
+    });
+  }
+
   async createCustomer(input: GatewayCustomerInput): Promise<{ gatewayCustomerId: string }> {
     if (!this.keyId || !this.keySecret) {
       return { gatewayCustomerId: `rzp_cust_pending_${input.customerId.slice(0, 8)}` };
     }
-    const auth = Buffer.from(`${this.keyId}:${this.keySecret}`).toString("base64");
-    const res = await fetch("https://api.razorpay.com/v1/customers", {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        name: input.name,
-        email: input.email,
-        contact: input.phone,
-        fail_existing: 0,
-      }),
+    const client = this.getClient();
+    const customer = await client.customers.create({
+      name: input.name,
+      email: input.email,
+      contact: input.phone,
+      fail_existing: 0,
     });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Razorpay createCustomer failed: ${errText}`);
-    }
-    const data = (await res.json()) as { id: string };
-    return { gatewayCustomerId: data.id };
+    return { gatewayCustomerId: customer.id };
   }
 
   async createPaymentOrder(input: GatewayOrderInput): Promise<GatewayOrderResult> {
+    if (input.amountPaise < 100) {
+      throw new Error("Minimum Razorpay payment amount is 100 paise (₹1.00).");
+    }
+
     if (!this.keyId || !this.keySecret) {
-      // Sandbox / unconfigured mode: generate a trackable order ID, never auto-capture!
-      // Activation still requires a verified webhook or verified payment signature.
       const orderId = `order_unconfigured_${crypto.randomBytes(6).toString("hex")}`;
       return {
         provider: this.providerName,
@@ -104,42 +116,33 @@ export class RazorpayGatewayAdapter implements PaymentGatewayAdapter {
       };
     }
 
-    const auth = Buffer.from(`${this.keyId}:${this.keySecret}`).toString("base64");
-    const res = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        amount: input.amountPaise,
-        currency: input.currency,
-        receipt: input.receipt,
-        notes: input.notes || {},
-      }),
+    const client = this.getClient();
+    const order = await client.orders.create({
+      amount: input.amountPaise,
+      currency: input.currency,
+      receipt: input.receipt.slice(0, 40),
+      notes: input.notes || {},
     });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Razorpay createPaymentOrder failed: ${errText}`);
-    }
-    const data = (await res.json()) as { id: string; amount: number; currency: string };
+
     return {
       provider: this.providerName,
-      gatewayOrderId: data.id,
-      amountPaise: data.amount,
-      currency: data.currency,
+      gatewayOrderId: order.id,
+      amountPaise: Number(order.amount),
+      currency: order.currency,
       checkoutPayload: {
         configured: true,
         keyId: this.keyId,
-        orderId: data.id,
-        amountPaise: data.amount,
-        currency: data.currency,
+        orderId: order.id,
+        amountPaise: Number(order.amount),
+        currency: order.currency,
       },
     };
   }
 
   verifyPaymentSignature(input: GatewayVerifyPaymentInput): boolean {
-    if (!this.keySecret) return false;
+    if (!this.keySecret || !input.gatewayOrderId || !input.gatewayPaymentId || !input.gatewaySignature) {
+      return false;
+    }
     const expected = crypto
       .createHmac("sha256", this.keySecret)
       .update(`${input.gatewayOrderId}|${input.gatewayPaymentId}`)
@@ -149,7 +152,7 @@ export class RazorpayGatewayAdapter implements PaymentGatewayAdapter {
   }
 
   verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean {
-    if (!this.webhookSecret || !signatureHeader) return false;
+    if (!this.webhookSecret || !signatureHeader || !rawBody) return false;
     const expected = crypto
       .createHmac("sha256", this.webhookSecret)
       .update(rawBody)
@@ -158,28 +161,42 @@ export class RazorpayGatewayAdapter implements PaymentGatewayAdapter {
     return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signatureHeader));
   }
 
+  async fetchPayment(gatewayPaymentId: string): Promise<GatewayPaymentSnapshot> {
+    const client = this.getClient();
+    const p = await client.payments.fetch(gatewayPaymentId);
+    return {
+      id: p.id,
+      orderId: p.order_id,
+      amountPaise: Number(p.amount),
+      currency: p.currency,
+      status: p.status,
+      method: p.method,
+      errorDescription: p.error_description || undefined,
+    };
+  }
+
+  async fetchOrderPayments(gatewayOrderId: string): Promise<GatewayPaymentSnapshot[]> {
+    const client = this.getClient();
+    const list = await client.orders.fetchPayments(gatewayOrderId);
+    const items = Array.isArray(list?.items) ? list.items : [];
+    return items.map((p: any) => ({
+      id: p.id,
+      orderId: p.order_id,
+      amountPaise: Number(p.amount),
+      currency: p.currency,
+      status: p.status,
+      method: p.method,
+      errorDescription: p.error_description || undefined,
+    }));
+  }
+
   async refundPayment(gatewayPaymentId: string, amountPaise: number, reason?: string) {
-    if (!this.keyId || !this.keySecret) {
-      throw new Error("Razorpay credentials are not configured for refunds");
-    }
-    const auth = Buffer.from(`${this.keyId}:${this.keySecret}`).toString("base64");
-    const res = await fetch(`https://api.razorpay.com/v1/payments/${gatewayPaymentId}/refund`, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${auth}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        notes: reason ? { reason } : undefined,
-      }),
+    const client = this.getClient();
+    const refund = await client.payments.refund(gatewayPaymentId, {
+      amount: amountPaise,
+      notes: reason ? { reason } : undefined,
     });
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Razorpay refund failed: ${errText}`);
-    }
-    const data = (await res.json()) as { id: string; status: string };
-    return { refundId: data.id, status: data.status };
+    return { refundId: refund.id, status: refund.status || "processed" };
   }
 }
 

@@ -843,4 +843,36 @@ export const subscriptionController = {
       next(err);
     }
   },
+
+  async adminReconcilePayment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await subscriptionService.reconcileAdminPayment(
+        String(req.params.paymentId),
+        req.user!.id,
+      );
+      return sendSuccess(res, result, "Payment reconciliation checked");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async adminRefundPayment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const input = z
+        .object({
+          amount: z.coerce.number().positive().optional(),
+          reason: z.string().max(300).optional(),
+        })
+        .parse(req.body || {});
+      const result = await subscriptionService.refundAdminPayment(
+        String(req.params.paymentId),
+        input.amount,
+        input.reason,
+        req.user!.id,
+      );
+      return sendSuccess(res, result, "Refund processed successfully");
+    } catch (err) {
+      next(err);
+    }
+  },
 };
