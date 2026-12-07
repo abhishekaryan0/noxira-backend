@@ -3,6 +3,7 @@ import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { prisma } from "./config/prisma.js";
 import { startBillingJobs, stopBillingJobs } from "./modules/billing/billing.jobs.js";
+import { telegramWorkerService } from "./modules/telegram/telegram-worker.service.js";
 
 const app = createApp();
 
@@ -10,12 +11,14 @@ const server = app.listen(env.PORT, () => {
   logger.info(`Smsunmukt Backend API running on http://localhost:${env.PORT} [${env.NODE_ENV}]`);
   if (env.NODE_ENV !== "test") {
     startBillingJobs();
+    void telegramWorkerService.startTelegramWorkers();
   }
 });
 
 async function shutdown(signal: string) {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
   stopBillingJobs();
+  await telegramWorkerService.stopTelegramWorkers();
   server.close(async () => {
     await prisma.$disconnect();
     process.exit(0);

@@ -28,6 +28,7 @@
     "pino-http": "^10.4.0",
     "razorpay": "^2.9.8",
     "sharp": "^0.35.6",
+    "telegram": "^2.26.22",
     "zod": "^3.24.2"
   },
   "devDependencies": {

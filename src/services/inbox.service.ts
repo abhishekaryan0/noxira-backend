@@ -1,6 +1,9 @@
 import { prisma } from "../config/prisma.js";
+import { logger } from "../config/logger.js";
 import { ApiError } from "../utils/api-error.js";
 import { realtimeBus } from "../utils/realtime-bus.js";
+import { telegramWorkerService } from "../modules/telegram/telegram-worker.service.js";
+import { telegramBotService } from "../modules/telegram-bot/telegram-bot.service.js";
 import type { SavedReplyCategory, SocialChannelType, TeamMemberRole, TeamMemberStatus } from "@prisma/client";
 
 export interface InboxAccessScope {
@@ -135,22 +138,113 @@ export const inboxService = {
     });
   },
 
+  async listConversationMessages(
+    conversationId: string,
+    customerId: string | undefined,
+    opts?: { page?: number; limit?: number },
+    scope?: string | InboxAccessScope,
+  ) {
+    await findScopedConversation(conversationId, customerId, scope);
+
+    const limit = Math.min(200, Math.max(1, opts?.limit || 100));
+    const page = Math.max(1, opts?.page || 1);
+    const skip = (page - 1) * limit;
+
+    const [total, items] = await Promise.all([
+      prisma.chatMessage.count({ where: { conversationId } }),
+      prisma.chatMessage.findMany({
+        where: { conversationId },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        skip,
+        take: limit,
+      }),
+    ]);
+
+    return {
+      items,
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    };
+  },
+
+  async dispatchToChannelProvider(params: {
+    channelId: string;
+    channelType: SocialChannelType;
+    customerIdentifier: string;
+    content: string;
+    attachments?: unknown;
+  }): Promise<{ providerMessageId?: string; status: "SENT" | "DELIVERED" }> {
+    const channel = await prisma.connectedChannel.findUnique({
+      where: { id: params.channelId },
+      select: { id: true, connectionType: true, status: true },
+    });
+
+    if (params.channelType === "TELEGRAM") {
+      if (!channel) {
+        throw ApiError.notFound("Originating Telegram channel connection was not found.");
+      }
+      if (channel.connectionType === "PERSONAL") {
+        const sent = await telegramWorkerService.sendPersonalMessage({
+          channelId: channel.id,
+          recipientIdentifier: params.customerIdentifier,
+          content: params.content,
+        });
+        return { providerMessageId: sent.providerMessageId, status: "SENT" };
+      }
+      if (channel.connectionType === "TELEGRAM_BOT") {
+        const sent = await telegramBotService.sendBotReply({
+          channelId: channel.id,
+          chatId: params.customerIdentifier,
+          content: params.content,
+          attachments: Array.isArray(params.attachments) ? (params.attachments as any[]) : undefined,
+        });
+        return { providerMessageId: sent.providerMessageId, status: "SENT" };
+      }
+    }
+
+    return { status: "SENT" };
+  },
+
   async sendMessage(
     conversationId: string,
     customerId: string | undefined,
-    data: { content: string; senderName: string; isInternalNote?: boolean; attachments?: unknown },
+    data: {
+      content: string;
+      senderName: string;
+      senderUserId?: string;
+      clientMessageId?: string;
+      isInternalNote?: boolean;
+      attachments?: unknown;
+    },
     scope?: string | InboxAccessScope,
   ) {
     const conv = await findScopedConversation(conversationId, customerId, scope);
 
+    if (data.clientMessageId) {
+      const existing = await prisma.chatMessage.findFirst({
+        where: { conversationId, clientMessageId: data.clientMessageId },
+      });
+      if (existing && existing.status !== "FAILED") {
+        return existing;
+      }
+    }
+
     const created = await prisma.$transaction(async (tx) => {
       const msg = await tx.chatMessage.create({
         data: {
+          customerId: conv.customerId,
           conversationId,
+          channelId: conv.channelId,
+          senderUserId: data.senderUserId || null,
+          clientMessageId: data.clientMessageId || null,
           sender: "AGENT",
           senderName: data.senderName,
           content: data.content,
-          status: "DELIVERED",
+          status: data.isInternalNote ? "SENT" : "SENDING",
           channelType: conv.channelType,
           isInternalNote: Boolean(data.isInternalNote),
           attachments: data.attachments ? (data.attachments as any) : undefined,
@@ -172,25 +266,141 @@ export const inboxService = {
       return msg;
     });
 
-    if (!data.isInternalNote && conv.channelType === "WEBSITE_CHAT") {
+    if (data.isInternalNote) {
+      return created;
+    }
+
+    if (conv.channelType === "WEBSITE_CHAT") {
       const activeSessions = await prisma.websiteWidgetSession.findMany({
         where: { conversationId, expiresAt: { gt: new Date() } },
         select: { id: true },
       });
+      const delivered = await prisma.chatMessage.update({
+        where: { id: created.id },
+        data: { status: "DELIVERED" },
+      });
       const payload = {
         sender: "agent",
-        senderName: created.senderName,
-        content: created.content,
+        senderName: delivered.senderName,
+        content: delivered.content,
         status: "delivered",
-        attachments: created.attachments || [],
-        timestamp: created.createdAt.toISOString(),
+        attachments: delivered.attachments || [],
+        timestamp: delivered.createdAt.toISOString(),
       };
       for (const s of activeSessions) {
         realtimeBus.emitWidgetSessionEvent(s.id, "message", payload);
       }
+      realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: delivered });
+      return delivered;
     }
 
-    return created;
+    try {
+      const result = await this.dispatchToChannelProvider({
+        channelId: conv.channelId,
+        channelType: conv.channelType,
+        customerIdentifier: conv.customerIdentifier,
+        content: data.content,
+        attachments: data.attachments,
+      });
+
+      const persisted = await prisma.chatMessage.update({
+        where: { id: created.id },
+        data: {
+          status: result.status,
+          providerMessageId: result.providerMessageId,
+          errorReason: null,
+        },
+      });
+
+      logger.info(
+        {
+          event: "inbox_message_sent",
+          messageId: persisted.id,
+          conversationId,
+          customerId: conv.customerId,
+          channelId: conv.channelId,
+          channelType: conv.channelType,
+          status: persisted.status,
+        },
+        "Outgoing message persisted and accepted by provider",
+      );
+
+      realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: persisted });
+      return persisted;
+    } catch (err: any) {
+      const errorReason = String(err?.message || "Provider failed to accept outgoing message").slice(0, 400);
+      const failed = await prisma.chatMessage.update({
+        where: { id: created.id },
+        data: {
+          status: "FAILED",
+          errorReason,
+        },
+      });
+
+      logger.error(
+        {
+          event: "inbox_message_send_failed",
+          messageId: failed.id,
+          conversationId,
+          customerId: conv.customerId,
+          channelId: conv.channelId,
+          channelType: conv.channelType,
+          errorReason,
+        },
+        "Outgoing message failed provider dispatch; preserved as FAILED",
+      );
+
+      realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: failed });
+      return failed;
+    }
+  },
+
+  async retryMessage(
+    conversationId: string,
+    messageId: string,
+    customerId: string | undefined,
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const existing = await prisma.chatMessage.findFirst({
+      where: { id: messageId, conversationId },
+    });
+    if (!existing) throw ApiError.notFound("Message not found");
+    if (existing.status !== "FAILED") return existing;
+
+    await prisma.chatMessage.update({
+      where: { id: existing.id },
+      data: { status: "SENDING", errorReason: null },
+    });
+
+    try {
+      const result = await this.dispatchToChannelProvider({
+        channelId: conv.channelId,
+        channelType: conv.channelType,
+        customerIdentifier: conv.customerIdentifier,
+        content: existing.content,
+        attachments: existing.attachments,
+      });
+
+      const updated = await prisma.chatMessage.update({
+        where: { id: existing.id },
+        data: {
+          status: result.status,
+          providerMessageId: result.providerMessageId,
+          errorReason: null,
+        },
+      });
+      realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: updated });
+      return updated;
+    } catch (err: any) {
+      const errorReason = String(err?.message || "Retry failed").slice(0, 400);
+      const failed = await prisma.chatMessage.update({
+        where: { id: existing.id },
+        data: { status: "FAILED", errorReason },
+      });
+      realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: failed });
+      return failed;
+    }
   },
 
   async updateStatus(
@@ -248,12 +458,14 @@ export const inboxService = {
    * Idempotent social webhook ingestion + automatic team & agent routing
    */
   async ingestIncomingMessage(input: {
+    channelId?: string;
     channelType: SocialChannelType;
     providerAccountId: string;
     providerMessageId: string;
     senderIdentifier: string;
     senderName: string;
     content: string;
+    attachments?: unknown;
   }) {
     // 1. Idempotency check on providerMessageId
     const existingMsg = await prisma.chatMessage.findUnique({
@@ -264,13 +476,15 @@ export const inboxService = {
       return { deduplicated: true, conversation: existingMsg.conversation, message: existingMsg };
     }
 
-    // 2. Resolve connected account by (channelType, identifier) - never by display name
+    // 2. Resolve connected account by exact channelId (when supplied) or (channelType, identifier)
     const channel = await prisma.connectedChannel.findFirst({
-      where: {
-        channelType: input.channelType,
-        identifier: input.providerAccountId,
-        status: { not: "DISCONNECTED" },
-      },
+      where: input.channelId
+        ? { id: input.channelId, status: { not: "DISCONNECTED" } }
+        : {
+            channelType: input.channelType,
+            identifier: input.providerAccountId,
+            status: { not: "DISCONNECTED" },
+          },
       include: {
         teamAccess: {
           where: { isDefaultRoutingTeam: true },
@@ -310,6 +524,7 @@ export const inboxService = {
             content: input.content,
             status: "DELIVERED",
             channelType: channel.channelType,
+            attachments: input.attachments ? (input.attachments as any) : undefined,
           },
         });
         const conv = await tx.conversation.update({
@@ -393,6 +608,7 @@ export const inboxService = {
           content: input.content,
           status: "DELIVERED",
           channelType: channel.channelType,
+          attachments: input.attachments ? (input.attachments as any) : undefined,
         },
       });
 

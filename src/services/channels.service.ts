@@ -4,10 +4,23 @@ import { encryptSecret } from "../utils/crypto.js";
 import { entitlementService } from "../modules/billing/entitlement.service.js";
 import type { Prisma, RoutingStrategy, SocialChannelType } from "@prisma/client";
 
-function sanitizeChannel<T extends { encryptedCredentials?: string | null; teamAccess?: Array<{ teamId: string; isDefaultRoutingTeam: boolean; team: { id: string; name: string } }> }>(
-  channel: T,
-) {
-  const { encryptedCredentials: _omit, teamAccess, ...rest } = channel;
+export function sanitizeChannel<
+  T extends {
+    encryptedCredentials?: string | null;
+    encryptedSession?: string | null;
+    encryptedBotToken?: string | null;
+    encryptedWebhookSecret?: string | null;
+    teamAccess?: Array<{ teamId: string; isDefaultRoutingTeam: boolean; team: { id: string; name: string } }>;
+  },
+>(channel: T) {
+  const {
+    encryptedCredentials: _omit,
+    encryptedSession: _omitSession,
+    encryptedBotToken: _omitBotToken,
+    encryptedWebhookSecret: _omitWebhookSecret,
+    teamAccess,
+    ...rest
+  } = channel;
   const assignedTeams = (teamAccess || []).map((ta) => ({
     id: ta.team.id,
     name: ta.team.name,
@@ -16,13 +29,14 @@ function sanitizeChannel<T extends { encryptedCredentials?: string | null; teamA
   const defaultTeam = assignedTeams.find((t) => t.isDefaultRoutingTeam) || null;
   return {
     ...rest,
-    hasCredentials: Boolean(_omit),
+    hasCredentials: Boolean(_omit || _omitSession || _omitBotToken),
     assignedTeams,
     defaultRoutingTeamName: defaultTeam?.name || null,
   };
 }
 
 export const channelsService = {
+  sanitizeChannel,
   async list(
     customerId?: string,
     opts?: {
@@ -309,6 +323,23 @@ export const channelsService = {
       where: { id, ...(customerId ? { customerId } : {}) },
     });
     if (!existing) throw ApiError.notFound("Channel not found");
+
+    if (existing.channelType === "TELEGRAM" && existing.connectionType === "PERSONAL" && status === "DISCONNECTED") {
+      const { telegramWorkerService } = await import("../modules/telegram/telegram-worker.service.js");
+      await telegramWorkerService.disconnectChannel(id, true);
+      const reloaded = await prisma.connectedChannel.findUnique({
+        where: { id },
+        include: {
+          teamAccess: { include: { team: { select: { id: true, name: true } } } },
+        },
+      });
+      return sanitizeChannel(reloaded!);
+    }
+
+    if (existing.channelType === "TELEGRAM" && existing.connectionType === "TELEGRAM_BOT" && status === "DISCONNECTED") {
+      const { telegramBotService } = await import("../modules/telegram-bot/telegram-bot.service.js");
+      return telegramBotService.disconnectBot(existing.customerId, id);
+    }
 
     const updated = await prisma.connectedChannel.update({
       where: { id },

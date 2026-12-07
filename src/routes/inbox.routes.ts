@@ -37,7 +37,9 @@ router.get("/inbox/events", (req, res) => {
 });
 
 router.get("/conversations", inboxController.listConversations);
+router.get("/conversations/:id/messages", inboxController.getMessages);
 router.post("/conversations/:id/messages", inboxController.sendMessage);
+router.post("/conversations/:id/messages/:messageId/retry", inboxController.retryMessage);
 router.patch("/conversations/:id/status", requirePermissions("inbox.resolve"), inboxController.updateStatus);
 router.patch("/conversations/:id/assign", requirePermissions("inbox.assign"), inboxController.assignAgent);
 router.patch("/conversations/:id/tags", inboxController.updateTags);

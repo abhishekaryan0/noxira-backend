@@ -49,12 +49,30 @@ export const inboxController = {
     }
   },
 
+  async getMessages(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const page = req.query.page ? Math.max(1, parseInt(String(req.query.page), 10) || 1) : 1;
+      const limit = req.query.limit ? Math.min(200, Math.max(1, parseInt(String(req.query.limit), 10) || 100)) : 100;
+      const result = await inboxService.listConversationMessages(
+        String(req.params.id),
+        customerId,
+        { page, limit },
+        getAccessScope(req),
+      );
+      return sendSuccess(res, result.items, "Conversation messages retrieved", 200, result.meta);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async sendMessage(req: Request, res: Response, next: NextFunction) {
     try {
       const customerId = resolveTenantCustomerId(req);
       const input = z
         .object({
           content: z.string().min(1).max(4000),
+          clientMessageId: z.string().max(120).optional(),
           isInternalNote: z.boolean().optional(),
           attachments: z.array(z.unknown()).optional(),
         })
@@ -65,10 +83,26 @@ export const inboxController = {
         {
           ...input,
           senderName: req.user!.name,
+          senderUserId: req.user!.id,
         },
         getAccessScope(req),
       );
-      return sendSuccess(res, msg, "Message sent", 201);
+      return sendSuccess(res, msg, msg.status === "FAILED" ? "Message failed" : "Message sent", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async retryMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const msg = await inboxService.retryMessage(
+        String(req.params.id),
+        String(req.params.messageId),
+        customerId,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, msg, msg.status === "FAILED" ? "Retry failed" : "Message sent");
     } catch (err) {
       next(err);
     }

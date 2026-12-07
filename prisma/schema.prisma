@@ -112,6 +112,8 @@ enum MessageSenderType {
 }
 
 enum ChatDeliveryStatus {
+  QUEUED
+  SENDING
   SENT
   DELIVERED
   READ
@@ -489,9 +491,26 @@ model ConnectedChannel {
   username             String?
   identifier           String
   profileImage         String?                 @map("profile_image")
-  status               ChannelConnectionStatus @default(CONNECTED)
-  encryptedCredentials String?                 @map("encrypted_credentials")
-  webhookUrl           String?                 @map("webhook_url")
+  status                   ChannelConnectionStatus @default(CONNECTED)
+  connectionType           String                  @default("DEFAULT") @map("connection_type")
+  connectionIdentifier     String?                 @unique @map("connection_identifier")
+  telegramUserId           String?                 @map("telegram_user_id")
+  telegramUsername         String?                 @map("telegram_username")
+  telegramBotId            String?                 @map("telegram_bot_id")
+  telegramBotUsername      String?                 @map("telegram_bot_username")
+  botDisplayName           String?                 @map("bot_display_name")
+  encryptedCredentials     String?                 @map("encrypted_credentials")
+  encryptedSession         String?                 @map("encrypted_session")
+  encryptedBotToken        String?                 @map("encrypted_bot_token")
+  encryptedWebhookSecret   String?                 @map("encrypted_webhook_secret")
+  sessionEncryptionVersion Int                     @default(1) @map("session_encryption_version")
+  syncStatus               String?                 @map("sync_status")
+  lastWebhookAt            DateTime?               @map("last_webhook_at")
+  webhookPendingCount      Int                     @default(0) @map("webhook_pending_count")
+  webhookLastErrorDate     DateTime?               @map("webhook_last_error_date")
+  lastError                String?                 @map("last_error")
+  disconnectedAt           DateTime?               @map("disconnected_at")
+  webhookUrl               String?                 @map("webhook_url")
   webhookStatus        WebhookHealthStatus     @default(HEALTHY) @map("webhook_status")
   autoReplyEnabled     Boolean                 @default(false) @map("auto_reply_enabled")
   defaultRoutingTeamId String?                 @map("default_routing_team_id") @db.Uuid
@@ -509,8 +528,40 @@ model ConnectedChannel {
 
   @@index([customerId, channelType])
   @@index([channelType, identifier])
+  @@index([channelType, telegramUserId])
+  @@index([channelType, telegramBotId])
   @@index([status])
   @@map("connected_channels")
+}
+
+model TelegramWebhookUpdate {
+  id          String   @id @default(uuid()) @db.Uuid
+  channelId   String   @map("channel_id") @db.Uuid
+  updateId    BigInt   @map("update_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@unique([channelId, updateId])
+  @@index([processedAt])
+  @@map("telegram_webhook_updates")
+}
+
+model TelegramAuthAttempt {
+  id                 String   @id @default(uuid()) @db.Uuid
+  customerId         String   @map("customer_id") @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  phoneMasked        String   @map("phone_masked")
+  phoneHash          String   @map("phone_hash")
+  encryptedAuthState String   @map("encrypted_auth_state")
+  state              String   @default("CODE_SENT")
+  passwordHint       String?  @map("password_hint")
+  attemptsCount      Int      @default(0) @map("attempts_count")
+  expiresAt          DateTime @map("expires_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([customerId, state])
+  @@index([expiresAt])
+  @@map("telegram_auth_attempts")
 }
 
 model ChannelTeamAccess {
@@ -645,19 +696,27 @@ model Conversation {
 
 model ChatMessage {
   id                String             @id @default(uuid()) @db.Uuid
+  customerId        String?            @map("customer_id") @db.Uuid
   conversationId    String             @map("conversation_id") @db.Uuid
   conversation      Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  channelId         String?            @map("channel_id") @db.Uuid
+  senderUserId      String?            @map("sender_user_id") @db.Uuid
   providerMessageId String?            @unique @map("provider_message_id")
+  clientMessageId   String?            @map("client_message_id")
   sender            MessageSenderType
   senderName        String             @map("sender_name")
   senderAvatar      String?            @map("sender_avatar")
   content           String
-  status            ChatDeliveryStatus @default(SENT)
+  status            ChatDeliveryStatus @default(SENDING)
+  errorReason       String?            @map("error_reason")
   channelType       SocialChannelType  @map("channel_type")
   isInternalNote    Boolean            @default(false) @map("is_internal_note")
   attachments       Json?
   createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at")
 
+  @@unique([conversationId, clientMessageId])
+  @@index([customerId, createdAt])
   @@index([conversationId, createdAt])
   @@index([conversationId, isInternalNote, createdAt])
   @@map("chat_messages")

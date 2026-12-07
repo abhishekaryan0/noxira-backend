@@ -22,6 +22,11 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional().default(""),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(""),
   RAZORPAY_ENVIRONMENT: z.enum(["test", "live"]).default("test"),
+  TELEGRAM_API_ID: z.string().optional().default(""),
+  TELEGRAM_API_HASH: z.string().optional().default(""),
+  TELEGRAM_SESSION_ENCRYPTION_KEY: z.string().optional().default(""),
+  TELEGRAM_BOT_ENCRYPTION_KEY: z.string().optional().default(""),
+  PUBLIC_API_URL: z.string().optional().default(""),
 });
 
 const parsed = envSchema.safeParse(process.env);

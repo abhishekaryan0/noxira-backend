@@ -421,6 +421,8 @@ export const bootstrapService = {
           content: m.content,
           timestamp: m.createdAt.toISOString(),
           status: m.status.toLowerCase(),
+          errorReason: m.errorReason || undefined,
+          clientMessageId: m.clientMessageId || undefined,
           channelType: m.channelType.toLowerCase(),
           isInternalNote: m.isInternalNote,
           attachments: m.attachments || undefined,
