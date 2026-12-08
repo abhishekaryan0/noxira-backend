@@ -7,6 +7,8 @@ import { ApiError } from "../utils/api-error.js";
 import { sha256 } from "../utils/crypto.js";
 import { captchaService } from "./captcha.service.js";
 import { resolveUserWorkspaceContext } from "../middleware/rbac.middleware.js";
+import { buildMobileLookupCandidates } from "../utils/phone.js";
+import { logger } from "../config/logger.js";
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MINUTES = 15;
@@ -73,15 +75,16 @@ export const authService = {
     }
 
     const cleanIdentifier = input.email.trim().toLowerCase();
-    const cleanMobile = input.email.replace(/\D/g, "").slice(-10);
+    const mobileCandidates = buildMobileLookupCandidates(input.email);
 
     const user = await prisma.user.findFirst({
       where: {
         deletedAt: null,
         OR: [
           { email: cleanIdentifier },
-          ...(cleanMobile.length === 10 ? [{ customer: { mobile: cleanMobile } }] : []),
-          { customer: { mobile: input.email.trim() } },
+          ...(mobileCandidates.length > 0
+            ? [{ customer: { deletedAt: null, mobile: { in: mobileCandidates } } }]
+            : []),
         ],
       },
       include: {
@@ -91,6 +94,10 @@ export const authService = {
     });
 
     if (!user) {
+      logger.warn(
+        { reason: "USER_NOT_FOUND", identifierType: cleanIdentifier.includes("@") ? "email" : "mobile" },
+        "Authentication rejected: user not found",
+      );
       await prisma.loginAttempt.create({
         data: {
           email: cleanIdentifier,
@@ -111,6 +118,7 @@ export const authService = {
     }
 
     if (user.status !== "ACTIVE") {
+      logger.warn({ userId: user.id, status: user.status }, "Authentication rejected: inactive user");
       await prisma.loginAttempt.create({
         data: {
           userId: user.id,
@@ -122,6 +130,24 @@ export const authService = {
         },
       });
       throw ApiError.forbidden("Your account is inactive or suspended. Contact administrator.");
+    }
+
+    if (user.customer && (user.customer.deletedAt || user.customer.accountStatus !== "ACTIVE")) {
+      logger.warn(
+        { userId: user.id, customerId: user.customer.id, customerStatus: user.customer.accountStatus },
+        "Authentication rejected: inactive customer workspace",
+      );
+      await prisma.loginAttempt.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          success: false,
+          failureReason: `CUSTOMER_${user.customer.accountStatus}`,
+        },
+      });
+      throw ApiError.forbidden("Your workspace is inactive or suspended. Contact administrator.");
     }
 
     const validPassword = await bcrypt.compare(input.password, user.passwordHash);
@@ -200,6 +226,10 @@ export const authService = {
 
     const accessToken = this.signAccessToken(user);
     const ctx = await resolveUserWorkspaceContext(user);
+    if (user.role === "CLIENT" && !ctx.customerId) {
+      logger.error({ userId: user.id }, "Authentication rejected: client user missing workspace");
+      throw ApiError.forbidden("No active workspace is linked to this account. Contact administrator.");
+    }
     const organization = await buildOrganizationSummary(ctx.customerId, ctx.teamId);
 
     return {

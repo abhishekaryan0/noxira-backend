@@ -1,7 +1,19 @@
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 import { prisma } from "../config/prisma.js";
 import { ApiError } from "../utils/api-error.js";
 import { buildPaginationMeta, parseTableQuery } from "../utils/pagination.js";
+import { buildMobileLookupCandidates, normalizeMobileForStorage } from "../utils/phone.js";
+
+function generateTemporaryPassword(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(10);
+  let pwd = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    pwd += alphabet[bytes[i] % alphabet.length];
+  }
+  return `${pwd}@9`;
+}
 
 const CUSTOMER_SORT_FIELDS = [
   "createdAt",
@@ -98,10 +110,32 @@ export const customersService = {
     subscriptionMode?: "TRIAL" | "ACTIVE" | "COMPLIMENTARY";
   }) {
     const cleanEmail = data.email.trim().toLowerCase();
-    const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
-    if (existing) throw ApiError.conflict("A user with this email already exists");
+    const cleanMobile = normalizeMobileForStorage(data.mobile);
+    const mobileCandidates = buildMobileLookupCandidates(data.mobile);
 
-    const rawPassword = data.password || "Client@2026";
+    const [existingUser, existingCustomerByEmail, existingCustomerByMobile] = await Promise.all([
+      prisma.user.findUnique({ where: { email: cleanEmail }, select: { id: true } }),
+      prisma.customerProfile.findFirst({
+        where: { email: cleanEmail, deletedAt: null },
+        select: { id: true },
+      }),
+      prisma.customerProfile.findFirst({
+        where: {
+          deletedAt: null,
+          mobile: { in: mobileCandidates },
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (existingUser || existingCustomerByEmail) {
+      throw ApiError.conflict("A customer or user with this email already exists");
+    }
+    if (existingCustomerByMobile) {
+      throw ApiError.conflict("A customer with this mobile number already exists");
+    }
+
+    const rawPassword = data.password ? data.password : generateTemporaryPassword();
     const passwordHash = await bcrypt.hash(rawPassword, 12);
     const initialBalance = Math.max(0, Number(data.initialWallet ?? 0));
     const planKey = (data.planKey || "starter").trim().toLowerCase();
@@ -130,7 +164,7 @@ export const customersService = {
           businessName: data.businessName.trim(),
           ownerName: data.ownerName.trim(),
           email: cleanEmail,
-          mobile: data.mobile.trim(),
+          mobile: cleanMobile,
           businessCategory: data.businessCategory || "Retail & Apparel",
           city: data.city || "Mumbai",
           state: data.state || "Maharashtra",
@@ -218,7 +252,45 @@ export const customersService = {
       return customer;
     });
 
-    return { customer: result, credentials: { email: cleanEmail, password: rawPassword } };
+    // Verify that the provisioned owner account is immediately queryable and
+    // passes password + workspace checks using the exact auth lookup path.
+    const verifiedUser = await prisma.user.findFirst({
+      where: {
+        deletedAt: null,
+        OR: [
+          { email: cleanEmail },
+          { customer: { deletedAt: null, mobile: { in: mobileCandidates } } },
+        ],
+      },
+      include: { customer: true },
+    });
+
+    const passwordVerified = verifiedUser
+      ? await bcrypt.compare(rawPassword, verifiedUser.passwordHash)
+      : false;
+
+    if (
+      !verifiedUser ||
+      verifiedUser.status !== "ACTIVE" ||
+      verifiedUser.role !== "CLIENT" ||
+      !verifiedUser.customer ||
+      verifiedUser.customer.id !== result.id ||
+      verifiedUser.customer.accountStatus !== "ACTIVE" ||
+      !passwordVerified
+    ) {
+      throw new ApiError(500, "Customer provisioning verification failed. Please retry.");
+    }
+
+    return {
+      customer: result,
+      credentials: {
+        email: cleanEmail,
+        mobile: cleanMobile,
+        password: rawPassword,
+        loginUrl: "/login",
+        verifiedReady: true,
+      },
+    };
   },
 
   async getById(id: string) {
