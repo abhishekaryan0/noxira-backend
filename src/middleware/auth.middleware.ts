@@ -66,16 +66,40 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     const user = await prisma.user.findUnique({
       where: { id: decoded.sub },
       include: {
-        customer: { select: { id: true, accountStatus: true } },
+        customer: { select: { id: true, accountStatus: true, deletedAt: true } },
         agency: { select: { id: true, accountStatus: true } },
       },
     });
 
     if (!user || user.deletedAt || user.status !== "ACTIVE") {
-      throw ApiError.unauthorized("Account is inactive or unauthorized");
+      invalidateAuthContextCache(decoded.sub);
+      const code = user?.status === "SUSPENDED" ? "ACCOUNT_SUSPENDED" : undefined;
+      throw ApiError.unauthorized("Account is inactive or unauthorized", code);
     }
 
     const ctx = await resolveUserWorkspaceContext(user);
+
+    if (ctx.customerId && user.role !== "SUPER_ADMIN" && user.role !== "ADMIN") {
+      const workspaceCustomer =
+        user.customer && user.customer.id === ctx.customerId
+          ? user.customer
+          : await prisma.customerProfile.findUnique({
+              where: { id: ctx.customerId },
+              select: { id: true, accountStatus: true, deletedAt: true },
+            });
+
+      if (!workspaceCustomer || workspaceCustomer.deletedAt || workspaceCustomer.accountStatus !== "ACTIVE") {
+        invalidateAuthContextCache(user.id);
+        if (workspaceCustomer?.accountStatus === "SUSPENDED") {
+          throw ApiError.forbidden(
+            "Your Noxira account has been suspended. Please contact your account administrator or Noxira support for assistance.",
+            undefined,
+            "ACCOUNT_SUSPENDED",
+          );
+        }
+        throw ApiError.forbidden("Workspace is inactive or suspended", undefined, "ACCOUNT_DEACTIVATED");
+      }
+    }
 
     const authUser: AuthenticatedUser = {
       id: user.id,

@@ -107,47 +107,16 @@ export const authService = {
           failureReason: "USER_NOT_FOUND",
         },
       });
-      throw ApiError.unauthorized("Invalid credentials");
+      throw ApiError.unauthorized("Invalid email/mobile or password.", "INVALID_CREDENTIALS");
     }
 
     if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
       const minsLeft = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000);
       throw ApiError.tooManyRequests(
         `Account temporarily locked due to multiple failed attempts. Try again in ${minsLeft} minute(s).`,
+        { lockedUntil: user.lockedUntil },
+        "ACCOUNT_LOCKED",
       );
-    }
-
-    if (user.status !== "ACTIVE") {
-      logger.warn({ userId: user.id, status: user.status }, "Authentication rejected: inactive user");
-      await prisma.loginAttempt.create({
-        data: {
-          userId: user.id,
-          email: user.email,
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-          success: false,
-          failureReason: `ACCOUNT_${user.status}`,
-        },
-      });
-      throw ApiError.forbidden("Your account is inactive or suspended. Contact administrator.");
-    }
-
-    if (user.customer && (user.customer.deletedAt || user.customer.accountStatus !== "ACTIVE")) {
-      logger.warn(
-        { userId: user.id, customerId: user.customer.id, customerStatus: user.customer.accountStatus },
-        "Authentication rejected: inactive customer workspace",
-      );
-      await prisma.loginAttempt.create({
-        data: {
-          userId: user.id,
-          email: user.email,
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-          success: false,
-          failureReason: `CUSTOMER_${user.customer.accountStatus}`,
-        },
-      });
-      throw ApiError.forbidden("Your workspace is inactive or suspended. Contact administrator.");
     }
 
     const validPassword = await bcrypt.compare(input.password, user.passwordHash);
@@ -171,10 +140,91 @@ export const authService = {
           failureReason: "INVALID_PASSWORD",
         },
       });
+      if (shouldLock) {
+        throw ApiError.tooManyRequests(
+          `Too many failed attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`,
+          undefined,
+          "ACCOUNT_LOCKED",
+        );
+      }
       throw ApiError.unauthorized(
-        shouldLock
-          ? `Too many failed attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`
-          : `Invalid credentials (${MAX_FAILED_ATTEMPTS - nextAttempts} attempts remaining).`,
+        `Invalid email/mobile or password (${MAX_FAILED_ATTEMPTS - nextAttempts} attempts remaining).`,
+        "INVALID_CREDENTIALS",
+      );
+    }
+
+    const ctx = await resolveUserWorkspaceContext(user);
+
+    // Resolve workspace status for both direct CustomerProfile owners and TeamMembers (Managers/Agents)
+    let workspaceStatus: string | undefined = user.customer?.accountStatus;
+    let workspaceDeleted: Date | null | undefined = user.customer?.deletedAt;
+    if (ctx.customerId && (!user.customer || user.customer.id !== ctx.customerId)) {
+      const parentCustomer = await prisma.customerProfile.findUnique({
+        where: { id: ctx.customerId },
+        select: { accountStatus: true, deletedAt: true },
+      });
+      workspaceStatus = parentCustomer?.accountStatus;
+      workspaceDeleted = parentCustomer?.deletedAt;
+    }
+
+    if (user.status === "SUSPENDED" || workspaceStatus === "SUSPENDED") {
+      logger.warn({ userId: user.id, customerId: ctx.customerId }, "Login blocked: account suspended");
+      await prisma.loginAttempt.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          success: false,
+          failureReason: "ACCOUNT_SUSPENDED",
+        },
+      });
+      throw ApiError.forbidden(
+        "Your Noxira account has been suspended. Please contact your account administrator or Noxira support for assistance.",
+        { title: "Your Account Has Been Suspended" },
+        "ACCOUNT_SUSPENDED",
+      );
+    }
+
+    if (user.status === "PENDING" || workspaceStatus === "PENDING") {
+      logger.warn({ userId: user.id, customerId: ctx.customerId }, "Login blocked: account pending");
+      await prisma.loginAttempt.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          success: false,
+          failureReason: "ACCOUNT_PENDING",
+        },
+      });
+      throw ApiError.forbidden(
+        "Your account is awaiting approval. Please contact your account administrator for access.",
+        { title: "Account Awaiting Approval" },
+        "ACCOUNT_PENDING",
+      );
+    }
+
+    if (
+      user.status !== "ACTIVE" ||
+      workspaceDeleted ||
+      (user.role === "CLIENT" && (!ctx.customerId || workspaceStatus !== "ACTIVE"))
+    ) {
+      logger.warn({ userId: user.id, status: user.status, workspaceStatus }, "Login blocked: account deactivated");
+      await prisma.loginAttempt.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+          success: false,
+          failureReason: "ACCOUNT_DEACTIVATED",
+        },
+      });
+      throw ApiError.forbidden(
+        "Your account is currently deactivated. Please contact your account administrator.",
+        { title: "Account Deactivated" },
+        "ACCOUNT_DEACTIVATED",
       );
     }
 
@@ -225,11 +275,6 @@ export const authService = {
     ]);
 
     const accessToken = this.signAccessToken(user);
-    const ctx = await resolveUserWorkspaceContext(user);
-    if (user.role === "CLIENT" && !ctx.customerId) {
-      logger.error({ userId: user.id }, "Authentication rejected: client user missing workspace");
-      throw ApiError.forbidden("No active workspace is linked to this account. Contact administrator.");
-    }
     const organization = await buildOrganizationSummary(ctx.customerId, ctx.teamId);
 
     return {
@@ -265,7 +310,7 @@ export const authService = {
       include: {
         user: {
           include: {
-            customer: { select: { id: true, businessName: true } },
+            customer: { select: { id: true, businessName: true, accountStatus: true, deletedAt: true } },
             agency: { select: { id: true } },
           },
         },
@@ -277,11 +322,36 @@ export const authService = {
     }
 
     if (session.user.deletedAt || session.user.status !== "ACTIVE") {
-      throw ApiError.forbidden("Account is inactive or suspended");
+      throw ApiError.forbidden(
+        session.user.status === "SUSPENDED"
+          ? "Your Noxira account has been suspended. Please contact your account administrator or Noxira support for assistance."
+          : "Account is inactive or suspended",
+        undefined,
+        session.user.status === "SUSPENDED" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_DEACTIVATED",
+      );
+    }
+
+    const ctx = await resolveUserWorkspaceContext(session.user);
+    if (ctx.customerId && session.user.role !== "SUPER_ADMIN" && session.user.role !== "ADMIN") {
+      const cust =
+        session.user.customer && session.user.customer.id === ctx.customerId
+          ? session.user.customer
+          : await prisma.customerProfile.findUnique({
+              where: { id: ctx.customerId },
+              select: { accountStatus: true, deletedAt: true },
+            });
+      if (!cust || cust.deletedAt || cust.accountStatus !== "ACTIVE") {
+        throw ApiError.forbidden(
+          cust?.accountStatus === "SUSPENDED"
+            ? "Your Noxira account has been suspended. Please contact your account administrator or Noxira support for assistance."
+            : "Workspace is inactive or suspended",
+          undefined,
+          cust?.accountStatus === "SUSPENDED" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_DEACTIVATED",
+        );
+      }
     }
 
     const accessToken = this.signAccessToken(session.user);
-    const ctx = await resolveUserWorkspaceContext(session.user);
     const organization = await buildOrganizationSummary(ctx.customerId, ctx.teamId);
     return {
       accessToken,

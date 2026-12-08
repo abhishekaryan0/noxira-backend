@@ -4,6 +4,7 @@ import { prisma } from "../config/prisma.js";
 import { ApiError } from "../utils/api-error.js";
 import { buildPaginationMeta, parseTableQuery } from "../utils/pagination.js";
 import { buildMobileLookupCandidates, normalizeMobileForStorage } from "../utils/phone.js";
+import { invalidateAuthContextCache } from "../middleware/auth.middleware.js";
 
 function generateTemporaryPassword(): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
@@ -309,8 +310,20 @@ export const customersService = {
     const customer = await prisma.customerProfile.findFirst({ where: { id, deletedAt: null } });
     if (!customer) throw ApiError.notFound("Customer not found");
 
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.customerProfile.update({
+    const teamMembers = await prisma.teamMember.findMany({
+      where: { customerId: id, deletedAt: null, userId: { not: null } },
+      select: { userId: true },
+    });
+
+    const affectedUserIds = Array.from(
+      new Set([
+        ...(customer.userId ? [customer.userId] : []),
+        ...teamMembers.map((m) => m.userId!).filter(Boolean),
+      ]),
+    );
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const cust = await tx.customerProfile.update({
         where: { id },
         data: { accountStatus: status },
       });
@@ -320,8 +333,29 @@ export const customersService = {
           data: { status },
         });
       }
-      return updated;
+      if (status !== "ACTIVE" && affectedUserIds.length > 0) {
+        await tx.userSession.updateMany({
+          where: { userId: { in: affectedUserIds }, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          customerId: id,
+          action: "CUSTOMER_STATUS_UPDATED",
+          resource: "CustomerProfile",
+          resourceId: id,
+          details: `Account status changed from ${customer.accountStatus} to ${status}`,
+        },
+      });
+      return cust;
     });
+
+    for (const uid of affectedUserIds) {
+      invalidateAuthContextCache(uid);
+    }
+
+    return updated;
   },
 
   async adjustWallet(id: string, amount: number, type: "credit" | "debit", description?: string) {

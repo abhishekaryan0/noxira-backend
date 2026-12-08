@@ -15,8 +15,8 @@ export class ApiError extends Error {
     return new ApiError(400, message, details, code);
   }
 
-  static unauthorized(message = "Authentication required") {
-    return new ApiError(401, message);
+  static unauthorized(message = "Authentication required", code?: string, details?: unknown) {
+    return new ApiError(401, message, details, code);
   }
 
   static forbidden(message = "You do not have permission to perform this action", details?: unknown, code?: string) {
@@ -49,7 +49,7 @@ export class ApiError extends Error {
     return new ApiError(409, message, undefined, code);
   }
 
-  static tooManyRequests(message = "Too many requests. Please try again later.") {
-    return new ApiError(429, message);
+  static tooManyRequests(message = "Too many requests. Please try again later.", details?: unknown, code?: string) {
+    return new ApiError(429, message, details, code);
   }
 }
