@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth, resolveTenantCustomerId } from "../middleware/auth.middleware.js";
-import { requirePermissions } from "../middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermissions } from "../middleware/rbac.middleware.js";
 import { requireFeature } from "../middleware/entitlement.middleware.js";
 import { inboxController } from "../controllers/inbox.controller.js";
 import { realtimeBus } from "../utils/realtime-bus.js";
@@ -47,8 +47,10 @@ router.patch("/conversations/:id/tags", inboxController.updateTags);
 router.post("/conversations/:id/notes", inboxController.addNote);
 
 router.get("/saved-replies", inboxController.listSavedReplies);
-router.post("/saved-replies", inboxController.createSavedReply);
-router.delete("/saved-replies/:id", inboxController.deleteSavedReply);
+router.get("/saved-replies/:id", inboxController.getSavedReply);
+router.post("/saved-replies", requireAnyPermission("inbox.assign", "organization.manage", "campaigns.manage"), inboxController.createSavedReply);
+router.patch("/saved-replies/:id", requireAnyPermission("inbox.assign", "organization.manage", "campaigns.manage"), inboxController.updateSavedReply);
+router.delete("/saved-replies/:id", requireAnyPermission("inbox.assign", "organization.manage", "campaigns.manage"), inboxController.deleteSavedReply);
 
 router.get("/teams", inboxController.listTeam);
 router.post("/teams", inboxController.addTeamMember);

@@ -178,8 +178,32 @@ export const inboxController = {
   async listSavedReplies(req: Request, res: Response, next: NextFunction) {
     try {
       const customerId = resolveTenantCustomerId(req);
-      const items = await inboxService.listSavedReplies(customerId);
-      return sendSuccess(res, items, "Saved replies retrieved");
+      const page = req.query.page ? Math.max(1, parseInt(String(req.query.page), 10) || 1) : undefined;
+      const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(String(req.query.limit), 10) || 15)) : undefined;
+
+      const result = await inboxService.listSavedReplies(customerId, {
+        search: typeof req.query.search === "string" ? req.query.search : undefined,
+        category: typeof req.query.category === "string" ? req.query.category : undefined,
+        sortBy: typeof req.query.sortBy === "string" ? req.query.sortBy : undefined,
+        sortDir: typeof req.query.sortDir === "string" ? req.query.sortDir : undefined,
+        page,
+        limit,
+      });
+
+      if (result && !Array.isArray(result) && "items" in result) {
+        return sendSuccess(res, result.items, "Saved replies retrieved", 200, result.meta);
+      }
+      return sendSuccess(res, result, "Saved replies retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getSavedReply(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const item = await inboxService.getSavedReply(String(req.params.id), customerId);
+      return sendSuccess(res, item, "Saved reply retrieved");
     } catch (err) {
       next(err);
     }
@@ -190,9 +214,9 @@ export const inboxController = {
       const input = z
         .object({
           customerId: z.string().optional(),
-          title: z.string().min(1).max(100),
-          shortcut: z.string().min(1).max(40),
-          content: z.string().min(1).max(2000),
+          title: z.string().trim().min(1, "Reply name is required").max(100),
+          shortcut: z.string().trim().min(1, "Shortcut is required").max(40),
+          content: z.string().trim().min(1, "Message content is required").max(2000),
           category: z.enum(["Greeting", "Support", "Billing", "Sales", "FAQ"]).default("Greeting"),
         })
         .parse(req.body);
@@ -200,6 +224,25 @@ export const inboxController = {
       if (!customerId) throw ApiError.badRequest("customerId is required");
       const item = await inboxService.createSavedReply(customerId, input);
       return sendSuccess(res, item, "Saved reply created", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateSavedReply(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      if (!customerId) throw ApiError.badRequest("customerId is required");
+      const input = z
+        .object({
+          title: z.string().trim().min(1, "Reply name is required").max(100).optional(),
+          shortcut: z.string().trim().min(1, "Shortcut is required").max(40).optional(),
+          content: z.string().trim().min(1, "Message content is required").max(2000).optional(),
+          category: z.enum(["Greeting", "Support", "Billing", "Sales", "FAQ"]).optional(),
+        })
+        .parse(req.body);
+      const updated = await inboxService.updateSavedReply(String(req.params.id), customerId, input);
+      return sendSuccess(res, updated, "Saved reply updated");
     } catch (err) {
       next(err);
     }

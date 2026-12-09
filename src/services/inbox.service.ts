@@ -4,7 +4,7 @@ import { ApiError } from "../utils/api-error.js";
 import { realtimeBus } from "../utils/realtime-bus.js";
 import { telegramWorkerService } from "../modules/telegram/telegram-worker.service.js";
 import { telegramBotService } from "../modules/telegram-bot/telegram-bot.service.js";
-import type { SavedReplyCategory, SocialChannelType, TeamMemberRole, TeamMemberStatus } from "@prisma/client";
+import type { Prisma, SavedReplyCategory, SocialChannelType, TeamMemberRole, TeamMemberStatus } from "@prisma/client";
 
 export interface InboxAccessScope {
   requiredAssigneeId?: string;
@@ -646,22 +646,131 @@ export const inboxService = {
     return { deduplicated: false, conversation: created.conv, message: created.msg };
   },
 
-  async listSavedReplies(customerId?: string) {
+  async listSavedReplies(
+    customerId?: string,
+    opts?: {
+      search?: string;
+      category?: string;
+      sortBy?: string;
+      sortDir?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const where: Prisma.SavedReplyWhereInput = {};
+    if (customerId) where.customerId = customerId;
+
+    if (opts?.category && opts.category.toLowerCase() !== "all") {
+      where.category = opts.category.toUpperCase() as SavedReplyCategory;
+    }
+
+    if (opts?.search?.trim()) {
+      const q = opts.search.trim();
+      where.OR = [
+        { title: { contains: q, mode: "insensitive" } },
+        { shortcut: { contains: q, mode: "insensitive" } },
+        { content: { contains: q, mode: "insensitive" } },
+      ];
+    }
+
+    const allowedSortFields = new Set(["updatedAt", "createdAt", "title", "shortcut", "category"]);
+    const sortField = opts?.sortBy && allowedSortFields.has(opts.sortBy) ? opts.sortBy : "updatedAt";
+    const sortDirection = opts?.sortDir === "asc" ? "asc" : "desc";
+    const orderBy = { [sortField]: sortDirection } as Prisma.SavedReplyOrderByWithRelationInput;
+
+    if (opts?.page && opts?.limit) {
+      const skip = (opts.page - 1) * opts.limit;
+      const [total, items] = await Promise.all([
+        prisma.savedReply.count({ where }),
+        prisma.savedReply.findMany({ where, orderBy, skip, take: opts.limit }),
+      ]);
+      return {
+        items,
+        meta: {
+          total,
+          page: opts.page,
+          limit: opts.limit,
+          totalPages: Math.max(1, Math.ceil(total / opts.limit)),
+        },
+      };
+    }
+
     return prisma.savedReply.findMany({
-      where: customerId ? { customerId } : {},
-      orderBy: { createdAt: "desc" },
+      where,
+      orderBy,
     });
   },
 
+  async getSavedReply(id: string, customerId?: string) {
+    const item = await prisma.savedReply.findFirst({
+      where: { id, ...(customerId ? { customerId } : {}) },
+    });
+    if (!item) throw ApiError.notFound("Saved reply not found");
+    return item;
+  },
+
   async createSavedReply(customerId: string, data: { title: string; shortcut: string; content: string; category: string }) {
-    const cleanShortcut = data.shortcut.startsWith("/") ? data.shortcut : `/${data.shortcut}`;
+    const rawShortcut = data.shortcut.trim().replace(/\s+/g, "");
+    const cleanShortcut = (rawShortcut.startsWith("/") ? rawShortcut : `/${rawShortcut}`).toLowerCase();
+    if (cleanShortcut.length < 2) {
+      throw ApiError.badRequest("Shortcut must contain at least 1 character after '/'.");
+    }
+
+    const duplicate = await prisma.savedReply.findFirst({
+      where: { customerId, shortcut: { equals: cleanShortcut, mode: "insensitive" } },
+    });
+    if (duplicate) {
+      throw ApiError.conflict(`Shortcut "${cleanShortcut}" is already in use in your workspace.`);
+    }
+
     return prisma.savedReply.create({
       data: {
         customerId,
         title: data.title.trim(),
-        shortcut: cleanShortcut.trim(),
+        shortcut: cleanShortcut,
         content: data.content.trim(),
         category: data.category.toUpperCase() as SavedReplyCategory,
+      },
+    });
+  },
+
+  async updateSavedReply(
+    id: string,
+    customerId: string,
+    data: { title?: string; shortcut?: string; content?: string; category?: string },
+  ) {
+    const existing = await prisma.savedReply.findFirst({
+      where: { id, customerId },
+    });
+    if (!existing) throw ApiError.notFound("Saved reply not found");
+
+    let cleanShortcut: string | undefined;
+    if (data.shortcut !== undefined) {
+      const rawShortcut = data.shortcut.trim().replace(/\s+/g, "");
+      cleanShortcut = (rawShortcut.startsWith("/") ? rawShortcut : `/${rawShortcut}`).toLowerCase();
+      if (cleanShortcut.length < 2) {
+        throw ApiError.badRequest("Shortcut must contain at least 1 character after '/'.");
+      }
+
+      const duplicate = await prisma.savedReply.findFirst({
+        where: {
+          customerId,
+          id: { not: id },
+          shortcut: { equals: cleanShortcut, mode: "insensitive" },
+        },
+      });
+      if (duplicate) {
+        throw ApiError.conflict(`Shortcut "${cleanShortcut}" is already in use in your workspace.`);
+      }
+    }
+
+    return prisma.savedReply.update({
+      where: { id },
+      data: {
+        ...(data.title !== undefined ? { title: data.title.trim() } : {}),
+        ...(cleanShortcut !== undefined ? { shortcut: cleanShortcut } : {}),
+        ...(data.content !== undefined ? { content: data.content.trim() } : {}),
+        ...(data.category !== undefined ? { category: data.category.toUpperCase() as SavedReplyCategory } : {}),
       },
     });
   },
