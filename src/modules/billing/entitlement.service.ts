@@ -48,6 +48,117 @@ const ACTIVE_SUBSCRIPTION_STATUSES: SubscriptionStatus[] = [
   "GRACE_PERIOD",
 ];
 
+const ENTITLEMENT_DISPLAY_LABELS: Record<string, string> = {
+  "inbox.enabled": "Unified Inbox",
+  "contacts.enabled": "Contacts & CRM",
+  "broadcasts.enabled": "Broadcasts & Campaigns",
+  "analytics.basic": "Basic Analytics",
+  "analytics.advanced": "Advanced Analytics",
+  "team.assignment": "Team Assignment",
+  "team.custom_roles": "Custom Roles",
+  "channels.facebook": "Facebook Messenger",
+  "channels.instagram": "Instagram Direct",
+  "channels.whatsapp": "WhatsApp Business",
+  "channels.telegram": "Telegram",
+  "channels.telegram.bot": "Telegram Bots",
+  "channels.telegram.personal": "Telegram Personal Accounts",
+  "channels.website_widget": "Website Live Chat",
+  "audit_logs.advanced": "Advanced Audit Logs",
+  "support.priority": "Priority Support",
+  "seats.max": "Team Members",
+  "channels.facebook.max": "Facebook Pages",
+  "channels.instagram.max": "Instagram Accounts",
+  "channels.whatsapp.max": "WhatsApp Numbers",
+  "channels.telegram.max": "Telegram Channels",
+  "channels.telegram.bot.max": "Telegram Bots",
+  "channels.telegram.personal.max": "Telegram Personal Accounts",
+  "widgets.max": "Website Live Chat Widgets",
+  "contacts.max": "Contacts Allowance",
+  "broadcasts.monthly": "Monthly Broadcast Campaigns",
+  "broadcast_recipients.monthly": "Monthly Broadcast Recipients",
+  "storage.bytes.max": "Media Storage",
+};
+
+export function getEntitlementDisplayLabel(key: string): string {
+  if (ENTITLEMENT_DISPLAY_LABELS[key]) return ENTITLEMENT_DISPLAY_LABELS[key];
+  return key
+    .replace(/\.(max|monthly|enabled)$/, "")
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+function resolveEffectiveSubscriptionStatus(sub: {
+  status: SubscriptionStatus;
+  trialEnd: Date | null;
+  gracePeriodEnd: Date | null;
+  currentPeriodEnd: Date;
+  cancelAtPeriodEnd: boolean;
+} | null): { effectiveStatus: SubscriptionStatus | "NONE"; isOperational: boolean } {
+  if (!sub) return { effectiveStatus: "NONE", isOperational: false };
+  const now = new Date();
+
+  if (sub.status === "TRIAL") {
+    const trialActive = !sub.trialEnd || sub.trialEnd > now;
+    const graceActive = Boolean(sub.gracePeriodEnd && sub.gracePeriodEnd > now);
+    if (!trialActive && !graceActive) {
+      return { effectiveStatus: "EXPIRED", isOperational: false };
+    }
+    return { effectiveStatus: "TRIAL", isOperational: true };
+  }
+
+  if (sub.status === "GRACE_PERIOD") {
+    if (sub.gracePeriodEnd && sub.gracePeriodEnd <= now) {
+      return { effectiveStatus: "EXPIRED", isOperational: false };
+    }
+    return { effectiveStatus: "GRACE_PERIOD", isOperational: true };
+  }
+
+  if (sub.status === "ACTIVE") {
+    if (sub.cancelAtPeriodEnd && sub.currentPeriodEnd <= now) {
+      return { effectiveStatus: "CANCELLED", isOperational: false };
+    }
+    return { effectiveStatus: "ACTIVE", isOperational: true };
+  }
+
+  if (sub.status === "PAST_DUE") {
+    return { effectiveStatus: "PAST_DUE", isOperational: true };
+  }
+
+  return { effectiveStatus: sub.status, isOperational: false };
+}
+
+function assertOperationalSubscription(ent: ResolvedEntitlements, key?: string): void {
+  if (ent.status === "NONE") {
+    throw ApiError.forbidden(
+      "Your workspace does not have an active subscription. Please choose a plan to continue.",
+      { feature: key, subscriptionStatus: ent.status },
+      "SUBSCRIPTION_REQUIRED",
+    );
+  }
+  if (ent.status === "EXPIRED") {
+    throw ApiError.forbidden(
+      "Your subscription has expired. Renew or upgrade your plan to restore access.",
+      { feature: key, subscriptionStatus: ent.status },
+      "SUBSCRIPTION_EXPIRED",
+    );
+  }
+  if (ent.status === "SUSPENDED") {
+    throw ApiError.forbidden(
+      "Your subscription is currently suspended. Contact your administrator or support to reactivate it.",
+      { feature: key, subscriptionStatus: ent.status },
+      "SUBSCRIPTION_SUSPENDED",
+    );
+  }
+  if (!ACTIVE_SUBSCRIPTION_STATUSES.includes(ent.status as SubscriptionStatus)) {
+    throw ApiError.forbidden(
+      "Your subscription is not in an active state. Please activate or renew your plan.",
+      { feature: key, subscriptionStatus: ent.status },
+      "INVALID_SUBSCRIPTION_STATE",
+    );
+  }
+}
+
 function getDefaultPeriodBounds(): { start: Date; end: Date } {
   const now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
@@ -150,7 +261,7 @@ export const entitlementService = {
     const features: Record<string, boolean> = {};
     const limits: Record<string, { limit: number | null; isUnlimited: boolean; resetPeriod: string | null }> = {};
 
-    const isOperational = sub ? ACTIVE_SUBSCRIPTION_STATUSES.includes(sub.status) : false;
+    const { effectiveStatus, isOperational } = resolveEffectiveSubscriptionStatus(sub);
 
     if (sub && sub.planVersion && isOperational) {
       for (const f of sub.planVersion.features) {
@@ -186,16 +297,18 @@ export const entitlementService = {
       }
     }
 
-    // Apply authorized workspace-specific overrides (take precedence)
-    for (const ov of overrides) {
-      if (ov.overrideType === "FEATURE") {
-        features[ov.key] = Boolean(ov.boolValue);
-      } else if (ov.overrideType === "LIMIT") {
-        limits[ov.key] = {
-          limit: ov.isUnlimited ? null : (ov.limitValue ?? 0),
-          isUnlimited: ov.isUnlimited,
-          resetPeriod: limits[ov.key]?.resetPeriod ?? null,
-        };
+    // Apply authorized workspace-specific overrides only while subscription is operational
+    if (isOperational) {
+      for (const ov of overrides) {
+        if (ov.overrideType === "FEATURE") {
+          features[ov.key] = Boolean(ov.boolValue);
+        } else if (ov.overrideType === "LIMIT") {
+          limits[ov.key] = {
+            limit: ov.isUnlimited ? null : (ov.limitValue ?? 0),
+            isUnlimited: ov.isUnlimited,
+            resetPeriod: limits[ov.key]?.resetPeriod ?? null,
+          };
+        }
       }
     }
 
@@ -205,7 +318,7 @@ export const entitlementService = {
       planKey: sub?.plan.key ?? null,
       planName: sub?.plan.name ?? null,
       planVersionId: sub?.planVersionId ?? null,
-      status: sub?.status ?? "NONE",
+      status: effectiveStatus,
       overagePolicy: sub?.planVersion?.overagePolicy ?? "BLOCK",
       currentPeriodStart: sub?.currentPeriodStart ?? defaultBounds.start,
       currentPeriodEnd: sub?.currentPeriodEnd ?? defaultBounds.end,
@@ -237,17 +350,14 @@ export const entitlementService = {
 
   async requireFeature(workspaceId: string, featureKey: string, customMessage?: string): Promise<void> {
     const ent = await this.getWorkspaceEntitlements(workspaceId);
-    if (ent.status === "NONE" || !ACTIVE_SUBSCRIPTION_STATUSES.includes(ent.status as SubscriptionStatus)) {
-      throw ApiError.forbidden(
-        "Your workspace does not have an active subscription. Please activate or renew your plan.",
-        { feature: featureKey, subscriptionStatus: ent.status },
-        "SUBSCRIPTION_INACTIVE",
-      );
-    }
+    assertOperationalSubscription(ent, featureKey);
     if (!ent.features[featureKey]) {
-      throw ApiError.featureLocked(
-        featureKey,
-        customMessage || `Your ${ent.planName || "current"} plan does not include access to "${featureKey}". Please upgrade your plan or purchase an add-on.`,
+      const label = getEntitlementDisplayLabel(featureKey);
+      throw ApiError.forbidden(
+        customMessage ||
+          `Your ${ent.planName || "current"} plan does not include ${label}. Please upgrade your plan or contact your administrator.`,
+        { feature: featureKey, label },
+        "FEATURE_NOT_INCLUDED",
       );
     }
   },
@@ -404,18 +514,30 @@ export const entitlementService = {
     customMessage?: string,
     currentUsageOverride?: number,
   ): Promise<LimitCheckResult> {
+    const ent = await this.getWorkspaceEntitlements(workspaceId);
+    assertOperationalSubscription(ent, limitKey);
+
     const check = await this.checkLimit(workspaceId, limitKey, requestedQuantity, currentUsageOverride);
     if (!check.allowed) {
-      const planLabel = check.planName ? `${check.planName} plan` : "current plan";
-      throw ApiError.planLimitReached({
-        feature: limitKey,
-        limit: check.limit,
-        currentUsage: check.currentUsage,
-        requested: requestedQuantity,
-        message:
-          customMessage ||
-          `Your ${planLabel} allows ${check.limit ?? 0} for ${limitKey} (currently using ${check.currentUsage}). Upgrade your plan or purchase an add-on.`,
-      });
+      const label = getEntitlementDisplayLabel(limitKey);
+      const isMonthlyMetered = ent.limits[limitKey]?.resetPeriod === "MONTHLY";
+      const message =
+        customMessage ||
+        (isMonthlyMetered
+          ? `The requested operation exceeds your remaining ${label} allowance (${check.currentUsage}/${check.limit ?? 0}) for this billing period.`
+          : `You have reached the ${label} limit (${check.limit ?? 0}) for your current subscription. Review your plan or contact your administrator.`);
+
+      throw ApiError.forbidden(
+        message,
+        {
+          feature: limitKey,
+          label,
+          limit: check.limit,
+          currentUsage: check.currentUsage,
+          requested: requestedQuantity,
+        },
+        isMonthlyMetered ? "USAGE_LIMIT_REACHED" : "PLAN_LIMIT_REACHED",
+      );
     }
     return check;
   },

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth, resolveTenantCustomerId } from "../middleware/auth.middleware.js";
 import { requirePermissions } from "../middleware/rbac.middleware.js";
+import { requireFeature } from "../middleware/entitlement.middleware.js";
 import { inboxController } from "../controllers/inbox.controller.js";
 import { realtimeBus } from "../utils/realtime-bus.js";
 
@@ -38,10 +39,10 @@ router.get("/inbox/events", (req, res) => {
 
 router.get("/conversations", inboxController.listConversations);
 router.get("/conversations/:id/messages", inboxController.getMessages);
-router.post("/conversations/:id/messages", inboxController.sendMessage);
-router.post("/conversations/:id/messages/:messageId/retry", inboxController.retryMessage);
+router.post("/conversations/:id/messages", requireFeature("inbox.enabled"), inboxController.sendMessage);
+router.post("/conversations/:id/messages/:messageId/retry", requireFeature("inbox.enabled"), inboxController.retryMessage);
 router.patch("/conversations/:id/status", requirePermissions("inbox.resolve"), inboxController.updateStatus);
-router.patch("/conversations/:id/assign", requirePermissions("inbox.assign"), inboxController.assignAgent);
+router.patch("/conversations/:id/assign", requirePermissions("inbox.assign"), requireFeature("team.assignment"), inboxController.assignAgent);
 router.patch("/conversations/:id/tags", inboxController.updateTags);
 router.post("/conversations/:id/notes", inboxController.addNote);
 

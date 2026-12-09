@@ -683,6 +683,8 @@ export const inboxService = {
   },
 
   async addTeamMember(customerId: string, data: { name: string; email: string; role: string; channels: string[] }) {
+    const { entitlementService } = await import("../modules/billing/entitlement.service.js");
+    await entitlementService.enforceLimit(customerId, "seats.max", 1);
     return prisma.teamMember.create({
       data: {
         customerId,
