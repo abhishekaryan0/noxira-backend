@@ -196,7 +196,8 @@ export const usageMeteringService = {
       fbUsed,
       igUsed,
       waUsed,
-      tgUsed,
+      tgBotUsed,
+      tgPersonalUsed,
       widgetsUsed,
       contactsUsed,
       broadcastsUsed,
@@ -211,7 +212,8 @@ export const usageMeteringService = {
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.facebook.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.instagram.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.whatsapp.max"),
-      entitlementService.getCurrentResourceUsage(workspaceId, "channels.telegram.max"),
+      entitlementService.getCurrentResourceUsage(workspaceId, "channels.telegram.bot.max"),
+      entitlementService.getCurrentResourceUsage(workspaceId, "channels.telegram.personal.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "widgets.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "contacts.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "broadcasts.monthly", bounds.start),
@@ -239,8 +241,8 @@ export const usageMeteringService = {
       }),
     ]);
 
-    const formatMetric = (limitKey: string, used: number) => {
-      const l = ent.limits[limitKey];
+    const formatMetric = (limitKey: string, used: number, fallbackLimitKey?: string) => {
+      const l = ent.limits[limitKey] ?? (fallbackLimitKey ? ent.limits[fallbackLimitKey] : undefined);
       return {
         limitKey,
         used,
@@ -275,7 +277,8 @@ export const usageMeteringService = {
         facebookAccounts: formatMetric("channels.facebook.max", fbUsed),
         instagramAccounts: formatMetric("channels.instagram.max", igUsed),
         whatsappAccounts: formatMetric("channels.whatsapp.max", waUsed),
-        telegramBots: formatMetric("channels.telegram.max", tgUsed),
+        telegramBots: formatMetric("channels.telegram.bot.max", tgBotUsed, "channels.telegram.max"),
+        telegramPersonal: formatMetric("channels.telegram.personal.max", tgPersonalUsed, "channels.telegram.max"),
         websiteWidgets: formatMetric("widgets.max", widgetsUsed),
         contacts: formatMetric("contacts.max", contactsUsed),
         broadcastsMonthly: formatMetric("broadcasts.monthly", broadcastsUsed),

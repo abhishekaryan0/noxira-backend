@@ -281,6 +281,24 @@ export const entitlementService = {
         return prisma.connectedChannel.count({
           where: { customerId: workspaceId, channelType: "TELEGRAM", status: { not: "DISCONNECTED" } },
         });
+      case "channels.telegram.bot.max":
+        return prisma.connectedChannel.count({
+          where: {
+            customerId: workspaceId,
+            channelType: "TELEGRAM",
+            connectionType: "TELEGRAM_BOT",
+            status: { not: "DISCONNECTED" },
+          },
+        });
+      case "channels.telegram.personal.max":
+        return prisma.connectedChannel.count({
+          where: {
+            customerId: workspaceId,
+            channelType: "TELEGRAM",
+            connectionType: "PERSONAL",
+            status: { not: "DISCONNECTED" },
+          },
+        });
       case "widgets.max":
         return prisma.websiteWidget.count({
           where: { customerId: workspaceId, deletedAt: null },
