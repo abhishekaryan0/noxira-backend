@@ -26,6 +26,24 @@ class RealtimeBus extends EventEmitter {
     this.on(channel, listener);
     return () => this.off(channel, listener);
   }
+
+  emitNotificationEvent(customerId: string, recipientUserId: string, payload: unknown) {
+    this.emit(`notifications:${customerId}:${recipientUserId}`, {
+      event: "notification",
+      payload,
+      ts: Date.now(),
+    });
+  }
+
+  subscribeNotifications(
+    customerId: string,
+    recipientUserId: string,
+    listener: (data: { event: string; payload: unknown; ts: number }) => void,
+  ) {
+    const channel = `notifications:${customerId}:${recipientUserId}`;
+    this.on(channel, listener);
+    return () => this.off(channel, listener);
+  }
 }
 
 export const realtimeBus = new RealtimeBus();

@@ -36,6 +36,7 @@ import {
   adminBillingRouter,
 } from "./modules/billing/subscription.routes.js";
 import { paymentsRouter } from "./modules/billing/payments.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
 
 export function createApp() {
   const app = express();
@@ -134,6 +135,7 @@ export function createApp() {
   app.use("/api/payments", paymentsRouter);
   app.use("/api/v1/subscription", workspaceSubscriptionRouter);
   app.use("/api/v1/admin/billing", adminBillingRouter);
+  app.use("/api/v1/notifications", notificationRoutes);
 
   app.use((_req, res) => {
     res.status(404).json({ success: false, error: "Endpoint not found" });

@@ -3,6 +3,7 @@ import { ApiError } from "../utils/api-error.js";
 import { buildPaginationMeta, parseTableQuery } from "../utils/pagination.js";
 import { entitlementService } from "../modules/billing/entitlement.service.js";
 import { usageMeteringService } from "../modules/billing/usage-metering.service.js";
+import { notificationService } from "../modules/notifications/notification.service.js";
 import type {
   BroadcastAudienceType,
   BroadcastDeliveryType,
@@ -351,6 +352,16 @@ export const campaignsService = {
         idempotencyKey: `broadcast-rec:${broadcast.id}`,
       });
     }
+
+    void notificationService.notifyWorkspaceOwner({
+      customerId,
+      type: "CAMPAIGN",
+      title: isScheduled ? "Broadcast scheduled" : "Broadcast queued",
+      description: `"${broadcast.campaignName}" (${data.targetCount} recipients) is ${isScheduled ? "scheduled" : "queued for delivery"}.`,
+      entityType: "campaign",
+      entityId: broadcast.id,
+      dedupeKey: `campaign-created:${broadcast.id}`,
+    });
 
     return broadcast;
   },

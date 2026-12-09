@@ -4,6 +4,7 @@ import { ApiError } from "../utils/api-error.js";
 import { realtimeBus } from "../utils/realtime-bus.js";
 import { telegramWorkerService } from "../modules/telegram/telegram-worker.service.js";
 import { telegramBotService } from "../modules/telegram-bot/telegram-bot.service.js";
+import { notificationService } from "../modules/notifications/notification.service.js";
 import type { Prisma, SavedReplyCategory, SocialChannelType, TeamMemberRole, TeamMemberStatus } from "@prisma/client";
 
 export interface InboxAccessScope {
@@ -590,6 +591,27 @@ export const inboxService = {
       assignedTeamId: updated.assignedTeamId,
       assignedTeamName: updated.assignedTeamName,
     });
+
+    if (updated.assignedToId) {
+      void prisma.teamMember
+        .findUnique({ where: { id: updated.assignedToId }, select: { userId: true } })
+        .then((tm) => {
+          if (tm?.userId) {
+            return notificationService.notifyUser({
+              customerId: conv.customerId,
+              recipientUserId: tm.userId,
+              type: "ASSIGNMENT",
+              title: "Conversation assigned to you",
+              description: `${conv.customerName} (${conv.channelType}) was assigned to you.`,
+              entityType: "conversation",
+              entityId: conversationId,
+            });
+          }
+          return null;
+        })
+        .catch(() => {});
+    }
+
     return updated;
   },
 
@@ -797,6 +819,38 @@ export const inboxService = {
         return { conv, msg };
       });
       realtimeBus.emitInboxEvent(customerId, "message", { conversationId: existingConv.id, message: result.msg });
+
+      if (result.conv.assignedToId) {
+        void prisma.teamMember
+          .findUnique({ where: { id: result.conv.assignedToId }, select: { userId: true } })
+          .then((tm) => {
+            if (tm?.userId) {
+              return notificationService.notifyUser({
+                customerId,
+                recipientUserId: tm.userId,
+                type: "NEW_MESSAGE",
+                title: "New customer message",
+                description: `New message from ${result.conv.customerName} on ${channel.name}.`,
+                entityType: "conversation",
+                entityId: result.conv.id,
+                dedupeKey: `msg:${result.msg.id}`,
+              });
+            }
+            return null;
+          })
+          .catch(() => {});
+      } else {
+        void notificationService.notifyWorkspaceOwner({
+          customerId,
+          type: "NEW_MESSAGE",
+          title: "New customer message",
+          description: `New message from ${result.conv.customerName} on ${channel.name}.`,
+          entityType: "conversation",
+          entityId: result.conv.id,
+          dedupeKey: `msg:${result.msg.id}`,
+        });
+      }
+
       return { deduplicated: false, conversation: result.conv, message: result.msg };
     }
 

@@ -1,5 +1,6 @@
 import { prisma } from "../../config/prisma.js";
 import type { BillingNotificationType } from "@prisma/client";
+import { notificationService } from "../notifications/notification.service.js";
 
 export const billingNotificationService = {
   async notify(params: {
@@ -13,7 +14,7 @@ export const billingNotificationService = {
   }) {
     // Idempotent insert by dedupeKey so retries/webhooks never send duplicate notifications
     try {
-      return await prisma.billingNotification.upsert({
+      const created = await prisma.billingNotification.upsert({
         where: { dedupeKey: params.dedupeKey },
         update: {},
         create: {
@@ -26,6 +27,25 @@ export const billingNotificationService = {
           metadata: params.metadata ? (params.metadata as any) : undefined,
         },
       });
+
+      const isPayment =
+        params.type === "PAYMENT_SUCCESS" ||
+        params.type === "PAYMENT_FAILED" ||
+        params.type === "INVOICE_GENERATED" ||
+        params.type === "WALLET_LOW_BALANCE" ||
+        params.type === "WALLET_RECHARGED";
+
+      void notificationService.notifyWorkspaceOwner({
+        customerId: params.customerId,
+        type: isPayment ? "PAYMENT" : "SUBSCRIPTION",
+        title: params.title,
+        description: params.message,
+        entityType: "billing",
+        entityId: created.id,
+        dedupeKey: `app-billing:${params.dedupeKey}`,
+      });
+
+      return created;
     } catch {
       return null;
     }
