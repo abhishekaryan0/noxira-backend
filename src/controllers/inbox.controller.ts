@@ -34,16 +34,56 @@ export const inboxController = {
         typeof req.query.customerId === "string" ? req.query.customerId : undefined,
       );
       const scope = getAccessScope(req);
-      const items = await inboxService.listConversations(customerId, {
+      const page = req.query.page ? Math.max(1, parseInt(String(req.query.page), 10) || 1) : undefined;
+      const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(String(req.query.limit), 10) || 30)) : undefined;
+      const unassignedOnly = req.query.unassigned === "true";
+      const assignedToMe = req.query.assignedToMe === "true";
+
+      const result = await inboxService.listConversations(customerId, {
         channelType: typeof req.query.channelType === "string" ? req.query.channelType : undefined,
         channelId: typeof req.query.channelId === "string" ? req.query.channelId : undefined,
         teamId: typeof req.query.teamId === "string" ? req.query.teamId : undefined,
         status: typeof req.query.status === "string" ? req.query.status : undefined,
         search: typeof req.query.search === "string" ? req.query.search : undefined,
+        unassignedOnly,
         ...scope,
-        assignedToId: scope.requiredAssigneeId,
+        assignedToId: assignedToMe ? (req.user?.teamMemberId || req.user?.id) : scope.requiredAssigneeId,
+        page,
+        limit,
       });
-      return sendSuccess(res, items, "Conversations retrieved");
+
+      if (result && !Array.isArray(result) && "items" in result) {
+        return sendSuccess(res, result.items, "Conversations retrieved", 200, result.meta);
+      }
+      return sendSuccess(res, result, "Conversations retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getConversationDetails(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const details = await inboxService.getConversationDetails(
+        String(req.params.id),
+        customerId,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, details, "Conversation details retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async markAsRead(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const updated = await inboxService.markConversationRead(
+        String(req.params.id),
+        customerId,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, updated, "Conversation marked as read");
     } catch (err) {
       next(err);
     }
@@ -127,16 +167,71 @@ export const inboxController = {
   async assignAgent(req: Request, res: Response, next: NextFunction) {
     try {
       const customerId = resolveTenantCustomerId(req);
-      const { agentId, agentName } = z
-        .object({ agentId: z.string().nullable().optional(), agentName: z.string().min(1) })
+      const input = z
+        .object({
+          agentId: z.string().nullable().optional(),
+          agentName: z.string().nullable().optional(),
+          teamId: z.string().nullable().optional(),
+          teamName: z.string().nullable().optional(),
+        })
         .parse(req.body);
       const updated = await inboxService.assignAgent(
         String(req.params.id),
         customerId,
-        agentId ?? null,
-        agentName,
+        {
+          agentId: input.agentId ?? null,
+          agentName: input.agentName ?? null,
+          teamId: input.teamId,
+          teamName: input.teamName,
+          assignedByName: req.user?.name || "System",
+        },
+        getAccessScope(req),
       );
-      return sendSuccess(res, updated, "Conversation assigned");
+      return sendSuccess(res, updated, "Conversation assignment updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updatePriority(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { priority } = z
+        .object({ priority: z.enum(["LOW", "MEDIUM", "HIGH"]) })
+        .parse(req.body);
+      const updated = await inboxService.updatePriority(
+        String(req.params.id),
+        customerId,
+        priority,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, updated, "Conversation priority updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateContactDetails(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const input = z
+        .object({
+          customerName: z.string().trim().min(1).max(120).optional(),
+          customerEmail: z.string().trim().email().nullable().optional().or(z.literal("")),
+          customerCity: z.string().trim().max(100).nullable().optional(),
+        })
+        .parse(req.body);
+      const updated = await inboxService.updateContactDetails(
+        String(req.params.id),
+        customerId,
+        {
+          customerName: input.customerName,
+          customerEmail: input.customerEmail === "" ? null : input.customerEmail,
+          customerCity: input.customerCity === "" ? null : input.customerCity,
+        },
+        getAccessScope(req),
+      );
+      return sendSuccess(res, updated, "Contact details updated");
     } catch (err) {
       next(err);
     }
@@ -161,7 +256,7 @@ export const inboxController = {
   async addNote(req: Request, res: Response, next: NextFunction) {
     try {
       const customerId = resolveTenantCustomerId(req);
-      const { content } = z.object({ content: z.string().min(1).max(2000) }).parse(req.body);
+      const { content } = z.object({ content: z.string().trim().min(1).max(2000) }).parse(req.body);
       const note = await inboxService.addInternalNote(
         String(req.params.id),
         customerId,
@@ -170,6 +265,38 @@ export const inboxController = {
         getAccessScope(req),
       );
       return sendSuccess(res, note, "Internal note added", 201);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async updateNote(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const { content } = z.object({ content: z.string().trim().min(1).max(2000) }).parse(req.body);
+      const note = await inboxService.updateInternalNote(
+        String(req.params.id),
+        String(req.params.noteId),
+        customerId,
+        content,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, note, "Internal note updated");
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async deleteNote(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      const result = await inboxService.deleteInternalNote(
+        String(req.params.id),
+        String(req.params.noteId),
+        customerId,
+        getAccessScope(req),
+      );
+      return sendSuccess(res, result, "Internal note deleted");
     } catch (err) {
       next(err);
     }

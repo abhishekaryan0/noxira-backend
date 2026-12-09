@@ -38,13 +38,19 @@ router.get("/inbox/events", (req, res) => {
 });
 
 router.get("/conversations", inboxController.listConversations);
+router.get("/conversations/:id/details", inboxController.getConversationDetails);
 router.get("/conversations/:id/messages", inboxController.getMessages);
+router.post("/conversations/:id/read", inboxController.markAsRead);
 router.post("/conversations/:id/messages", requireFeature("inbox.enabled"), inboxController.sendMessage);
 router.post("/conversations/:id/messages/:messageId/retry", requireFeature("inbox.enabled"), inboxController.retryMessage);
 router.patch("/conversations/:id/status", requirePermissions("inbox.resolve"), inboxController.updateStatus);
 router.patch("/conversations/:id/assign", requirePermissions("inbox.assign"), requireFeature("team.assignment"), inboxController.assignAgent);
+router.patch("/conversations/:id/priority", requirePermissions("inbox.assign"), inboxController.updatePriority);
+router.patch("/conversations/:id/contact", requirePermissions("inbox.reply"), inboxController.updateContactDetails);
 router.patch("/conversations/:id/tags", inboxController.updateTags);
 router.post("/conversations/:id/notes", inboxController.addNote);
+router.patch("/conversations/:id/notes/:noteId", requirePermissions("inbox.reply"), inboxController.updateNote);
+router.delete("/conversations/:id/notes/:noteId", requirePermissions("inbox.reply"), inboxController.deleteNote);
 
 router.get("/saved-replies", inboxController.listSavedReplies);
 router.get("/saved-replies/:id", inboxController.getSavedReply);

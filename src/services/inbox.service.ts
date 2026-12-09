@@ -65,8 +65,11 @@ export const inboxService = {
       status?: string;
       search?: string;
       assignedToId?: string;
+      unassignedOnly?: boolean;
       restrictedTeamIds?: string[];
       canViewTeam?: boolean;
+      page?: number;
+      limit?: number;
     },
   ) {
     const where: any = {};
@@ -114,10 +117,15 @@ export const inboxService = {
       where.assignedToId = opts.assignedToId;
     }
 
+    if (opts?.unassignedOnly) {
+      where.assignedToId = null;
+    }
+
     if (opts?.search) {
       const searchOr = [
         { customerName: { contains: opts.search, mode: "insensitive" } },
         { customerIdentifier: { contains: opts.search, mode: "insensitive" } },
+        { customerEmail: { contains: opts.search, mode: "insensitive" } },
         { lastMessage: { contains: opts.search, mode: "insensitive" } },
       ];
       if (where.OR) {
@@ -128,14 +136,97 @@ export const inboxService = {
       }
     }
 
+    const includeClause = {
+      channel: {
+        select: {
+          id: true,
+          name: true,
+          channelType: true,
+          connectionType: true,
+          status: true,
+          identifier: true,
+        },
+      },
+      internalNotes: { orderBy: { createdAt: "asc" as const } },
+    };
+
+    if (opts?.page && opts?.limit) {
+      const skip = (opts.page - 1) * opts.limit;
+      const [total, items] = await Promise.all([
+        prisma.conversation.count({ where }),
+        prisma.conversation.findMany({
+          where,
+          include: includeClause,
+          orderBy: { lastMessageTime: "desc" },
+          skip,
+          take: opts.limit,
+        }),
+      ]);
+      return {
+        items,
+        meta: {
+          total,
+          page: opts.page,
+          limit: opts.limit,
+          totalPages: Math.max(1, Math.ceil(total / opts.limit)),
+        },
+      };
+    }
+
     return prisma.conversation.findMany({
       where,
       include: {
+        ...includeClause,
         messages: { orderBy: { createdAt: "asc" } },
-        internalNotes: { orderBy: { createdAt: "asc" } },
       },
       orderBy: { lastMessageTime: "desc" },
     });
+  },
+
+  async getConversationDetails(
+    conversationId: string,
+    customerId: string | undefined,
+    scope?: string | InboxAccessScope,
+  ) {
+    await findScopedConversation(conversationId, customerId, scope);
+    const conv = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        channel: {
+          select: {
+            id: true,
+            name: true,
+            channelType: true,
+            connectionType: true,
+            status: true,
+            identifier: true,
+          },
+        },
+        assignedTeam: { select: { id: true, name: true } },
+        assignedTo: { select: { id: true, name: true, email: true, role: true } },
+        internalNotes: { orderBy: { createdAt: "desc" } },
+        assignmentHistory: { orderBy: { createdAt: "desc" }, take: 25 },
+      },
+    });
+    if (!conv) throw ApiError.notFound("Conversation not found");
+    return conv;
+  },
+
+  async markConversationRead(
+    conversationId: string,
+    customerId: string | undefined,
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const updated = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        unreadCount: 0,
+        ...(conv.status === "UNREAD" ? { status: "OPEN" } : {}),
+      },
+    });
+    realtimeBus.emitInboxEvent(conv.customerId, "status", { conversationId, status: updated.status, unreadCount: 0 });
+    return updated;
   },
 
   async listConversationMessages(
@@ -409,21 +500,148 @@ export const inboxService = {
     status: "OPEN" | "UNREAD" | "RESOLVED",
     scope?: string | InboxAccessScope,
   ) {
-    await findScopedConversation(conversationId, customerId, scope);
+    const conv = await findScopedConversation(conversationId, customerId, scope);
 
-    return prisma.conversation.update({
+    const updated = await prisma.conversation.update({
       where: { id: conversationId },
       data: { status, ...(status === "OPEN" ? { unreadCount: 0 } : {}) },
     });
+    realtimeBus.emitInboxEvent(conv.customerId, "status", {
+      conversationId,
+      status: updated.status,
+      unreadCount: updated.unreadCount,
+    });
+    return updated;
   },
 
-  async assignAgent(conversationId: string, customerId: string | undefined, agentId: string | null, agentName: string) {
-    await findScopedConversation(conversationId, customerId);
+  async assignAgent(
+    conversationId: string,
+    customerId: string | undefined,
+    data: {
+      agentId: string | null;
+      agentName: string | null;
+      teamId?: string | null;
+      teamName?: string | null;
+      assignedByName?: string;
+    },
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
 
-    return prisma.conversation.update({
-      where: { id: conversationId },
-      data: { assignedToId: agentId || null, assignedToName: agentName },
+    let resolvedAgentName = data.agentName || null;
+    if (data.agentId) {
+      const member = await prisma.teamMember.findFirst({
+        where: { id: data.agentId, customerId: conv.customerId, deletedAt: null },
+        select: { id: true, name: true },
+      });
+      if (!member) throw ApiError.badRequest("Selected agent does not belong to this workspace.");
+      resolvedAgentName = member.name;
+    }
+
+    let resolvedTeamName = data.teamName;
+    if (data.teamId) {
+      const team = await prisma.team.findFirst({
+        where: { id: data.teamId, customerId: conv.customerId },
+        select: { id: true, name: true },
+      });
+      if (!team) throw ApiError.badRequest("Selected team does not belong to this workspace.");
+      resolvedTeamName = team.name;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          assignedToId: data.agentId || null,
+          assignedToName: resolvedAgentName,
+          ...(data.teamId !== undefined
+            ? {
+                assignedTeamId: data.teamId || null,
+                assignedTeamName: data.teamId ? resolvedTeamName || null : null,
+              }
+            : {}),
+        },
+      });
+
+      await tx.conversationAssignmentHistory.create({
+        data: {
+          customerId: conv.customerId,
+          conversationId,
+          previousAssigneeId: conv.assignedToId,
+          previousAssigneeName: conv.assignedToName,
+          newAssigneeId: next.assignedToId,
+          newAssigneeName: next.assignedToName,
+          assignedByName: data.assignedByName || "Workspace User",
+          reason: next.assignedToName
+            ? `Assigned to ${next.assignedToName}${next.assignedTeamName ? ` (${next.assignedTeamName})` : ""}`
+            : next.assignedTeamName
+              ? `Assigned to team ${next.assignedTeamName}`
+              : "Unassigned",
+        },
+      });
+
+      return next;
     });
+
+    realtimeBus.emitInboxEvent(conv.customerId, "assignment", {
+      conversationId,
+      assignedToId: updated.assignedToId,
+      assignedToName: updated.assignedToName,
+      assignedTeamId: updated.assignedTeamId,
+      assignedTeamName: updated.assignedTeamName,
+    });
+    return updated;
+  },
+
+  async updatePriority(
+    conversationId: string,
+    customerId: string | undefined,
+    priority: "LOW" | "MEDIUM" | "HIGH",
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const updated = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { priority },
+    });
+    realtimeBus.emitInboxEvent(conv.customerId, "conversation", { conversation: updated });
+    return updated;
+  },
+
+  async updateContactDetails(
+    conversationId: string,
+    customerId: string | undefined,
+    data: { customerName?: string; customerEmail?: string | null; customerCity?: string | null },
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextConv = await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          ...(data.customerName !== undefined ? { customerName: data.customerName } : {}),
+          ...(data.customerEmail !== undefined ? { customerEmail: data.customerEmail } : {}),
+          ...(data.customerCity !== undefined ? { customerCity: data.customerCity } : {}),
+        },
+      });
+
+      await tx.contact.updateMany({
+        where: {
+          customerId: conv.customerId,
+          mobile: conv.customerIdentifier,
+        },
+        data: {
+          ...(data.customerName !== undefined ? { name: data.customerName } : {}),
+          ...(data.customerEmail !== undefined ? { email: data.customerEmail } : {}),
+          ...(data.customerCity !== undefined ? { city: data.customerCity } : {}),
+        },
+      });
+
+      return nextConv;
+    });
+
+    realtimeBus.emitInboxEvent(conv.customerId, "conversation", { conversation: updated });
+    return updated;
   },
 
   async updateTags(
@@ -432,12 +650,14 @@ export const inboxService = {
     tags: string[],
     scope?: string | InboxAccessScope,
   ) {
-    await findScopedConversation(conversationId, customerId, scope);
-
-    return prisma.conversation.update({
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const deduped = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean)));
+    const updated = await prisma.conversation.update({
       where: { id: conversationId },
-      data: { tags },
+      data: { tags: deduped },
     });
+    realtimeBus.emitInboxEvent(conv.customerId, "tags", { conversationId, tags: deduped });
+    return updated;
   },
 
   async addInternalNote(
@@ -447,11 +667,49 @@ export const inboxService = {
     content: string,
     scope?: string | InboxAccessScope,
   ) {
-    await findScopedConversation(conversationId, customerId, scope);
+    const conv = await findScopedConversation(conversationId, customerId, scope);
 
-    return prisma.conversationInternalNote.create({
+    const note = await prisma.conversationInternalNote.create({
       data: { conversationId, author, content },
     });
+    realtimeBus.emitInboxEvent(conv.customerId, "note", { conversationId, note });
+    return note;
+  },
+
+  async updateInternalNote(
+    conversationId: string,
+    noteId: string,
+    customerId: string | undefined,
+    content: string,
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const existing = await prisma.conversationInternalNote.findFirst({
+      where: { id: noteId, conversationId },
+    });
+    if (!existing) throw ApiError.notFound("Internal note not found");
+    const updated = await prisma.conversationInternalNote.update({
+      where: { id: noteId },
+      data: { content: content.trim() },
+    });
+    realtimeBus.emitInboxEvent(conv.customerId, "note", { conversationId, note: updated });
+    return updated;
+  },
+
+  async deleteInternalNote(
+    conversationId: string,
+    noteId: string,
+    customerId: string | undefined,
+    scope?: string | InboxAccessScope,
+  ) {
+    const conv = await findScopedConversation(conversationId, customerId, scope);
+    const existing = await prisma.conversationInternalNote.findFirst({
+      where: { id: noteId, conversationId },
+    });
+    if (!existing) throw ApiError.notFound("Internal note not found");
+    await prisma.conversationInternalNote.delete({ where: { id: noteId } });
+    realtimeBus.emitInboxEvent(conv.customerId, "note", { conversationId, deletedNoteId: noteId });
+    return { deleted: true };
   },
 
   /**
