@@ -141,6 +141,54 @@ export const channelsService = {
     return items.map(sanitizeChannel);
   },
 
+  async listBroadcastEligible(
+    customerId: string,
+    opts?: {
+      accessibleTeamIds?: string[];
+    },
+  ) {
+    const where: Prisma.ConnectedChannelWhereInput = {
+      customerId,
+      status: "CONNECTED",
+      disconnectedAt: null,
+      channelType: { in: ["WHATSAPP", "INSTAGRAM", "MESSENGER", "TELEGRAM"] },
+    };
+
+    if (opts?.accessibleTeamIds) {
+      where.teamAccess = {
+        some: {
+          teamId: {
+            in:
+              opts.accessibleTeamIds.length > 0
+                ? opts.accessibleTeamIds
+                : ["00000000-0000-0000-0000-000000000000"],
+          },
+        },
+      };
+    }
+
+    const items = await prisma.connectedChannel.findMany({
+      where,
+      include: {
+        teamAccess: {
+          include: { team: { select: { id: true, name: true } } },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    // Filter out Telegram personal accounts missing an active encrypted session
+    const eligible = items.filter((ch) => {
+      if (ch.channelType === "TELEGRAM" && ch.connectionType === "PERSONAL") {
+        return Boolean(ch.encryptedSession);
+      }
+      return true;
+    });
+
+    return eligible.map(sanitizeChannel);
+  },
+
   async connect(
     customerId: string,
     data: {

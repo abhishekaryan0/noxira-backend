@@ -198,28 +198,94 @@ export const campaignsService = {
     return { items, pagination: buildPaginationMeta(pq.page, pq.limit, totalRecords) };
   },
 
-  async createBroadcast(customerId: string, data: {
-    campaignName: string;
-    description?: string;
-    channels: string[];
-    selectedChannelIds: string[];
-    audienceType: string;
-    targetCount: number;
-    excludedCount?: number;
-    audienceFilter?: unknown;
-    selectedContactIds?: string[];
-    messageContent: string;
-    fallbackValues?: unknown;
-    attachments?: unknown;
-    deliveryType: string;
-    scheduledTime?: string;
-    sendingSpeed?: string;
-    batchIntervalSeconds?: number;
-    batchSize?: number;
-    respect24hWindow?: boolean;
-  }) {
+  async createBroadcast(
+    customerId: string,
+    data: {
+      campaignName: string;
+      description?: string;
+      channels: string[];
+      selectedChannelIds: string[];
+      audienceType: string;
+      targetCount: number;
+      excludedCount?: number;
+      audienceFilter?: unknown;
+      selectedContactIds?: string[];
+      messageContent: string;
+      fallbackValues?: unknown;
+      attachments?: unknown;
+      deliveryType: string;
+      scheduledTime?: string;
+      sendingSpeed?: string;
+      batchIntervalSeconds?: number;
+      batchSize?: number;
+      respect24hWindow?: boolean;
+    },
+    actor?: {
+      workspaceRole?: string;
+      permissions?: string[];
+      teamIds?: string[];
+    },
+  ) {
     const customer = await prisma.customerProfile.findFirst({ where: { id: customerId, deletedAt: null } });
     if (!customer) throw ApiError.notFound("Customer profile not found");
+    if (customer.accountStatus === "SUSPENDED") {
+      throw ApiError.forbidden("Workspace is currently suspended and cannot send broadcasts");
+    }
+
+    const uniqueChannelIds = Array.from(new Set(data.selectedChannelIds.filter(Boolean)));
+    if (uniqueChannelIds.length === 0) {
+      throw ApiError.badRequest("Select at least one active connected channel for this broadcast");
+    }
+
+    const dbChannels = await prisma.connectedChannel.findMany({
+      where: {
+        id: { in: uniqueChannelIds },
+        customerId,
+      },
+      include: {
+        teamAccess: { select: { teamId: true } },
+      },
+    });
+
+    if (dbChannels.length !== uniqueChannelIds.length) {
+      throw ApiError.forbidden("One or more selected channels do not belong to your workspace or were not found");
+    }
+
+    const isRestrictedRole =
+      actor?.workspaceRole === "AGENT" ||
+      (actor?.workspaceRole === "MANAGER" && !(actor?.permissions || []).includes("channels.view"));
+    const actorTeamSet = new Set(actor?.teamIds || []);
+
+    const broadcastCapableTypes = new Set<SocialChannelType>([
+      "WHATSAPP",
+      "INSTAGRAM",
+      "MESSENGER",
+      "TELEGRAM",
+    ]);
+
+    for (const ch of dbChannels) {
+      if (ch.status !== "CONNECTED" || ch.disconnectedAt) {
+        throw ApiError.badRequest(
+          `Channel "${ch.name}" is currently ${ch.status.toLowerCase().replace(/_/g, " ")}. Reconnect it before launching a broadcast.`,
+        );
+      }
+      if (!broadcastCapableTypes.has(ch.channelType)) {
+        throw ApiError.badRequest(`Channel "${ch.name}" (${ch.channelType}) does not support outbound broadcasts.`);
+      }
+      if (ch.channelType === "TELEGRAM" && ch.connectionType === "PERSONAL" && !ch.encryptedSession) {
+        throw ApiError.badRequest(
+          `Telegram Personal account "${ch.name}" does not have an active session. Please reconnect it first.`,
+        );
+      }
+      if (isRestrictedRole) {
+        const hasTeamAccess = ch.teamAccess.some((ta) => actorTeamSet.has(ta.teamId));
+        if (!hasTeamAccess) {
+          throw ApiError.forbidden(`You do not have team access to broadcast from channel "${ch.name}".`);
+        }
+      }
+    }
+
+    const derivedChannelTypes = Array.from(new Set(dbChannels.map((c) => c.channelType)));
 
     // Enforce broadcast feature access and monthly campaign & recipient allowances
     await entitlementService.requireFeature(customerId, "broadcasts.enabled");
@@ -237,8 +303,8 @@ export const campaignsService = {
         customerName: customer.businessName,
         campaignName: data.campaignName.trim(),
         description: data.description || null,
-        channels: data.channels.map((c) => c.toUpperCase() as SocialChannelType),
-        selectedChannelIds: data.selectedChannelIds,
+        channels: derivedChannelTypes,
+        selectedChannelIds: uniqueChannelIds,
         audienceType: data.audienceType.toUpperCase() as BroadcastAudienceType,
         targetCount: data.targetCount,
         excludedCount: data.excludedCount || 0,

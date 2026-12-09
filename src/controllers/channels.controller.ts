@@ -67,6 +67,25 @@ export const channelsController = {
     }
   },
 
+  async listBroadcastEligible(req: Request, res: Response, next: NextFunction) {
+    try {
+      const customerId = resolveTenantCustomerId(req);
+      if (!customerId) throw ApiError.badRequest("customerId is required");
+
+      const isRestrictedRole =
+        req.user?.workspaceRole === "AGENT" ||
+        (req.user?.workspaceRole === "MANAGER" && !req.user.permissions.includes("channels.view"));
+
+      const items = await channelsService.listBroadcastEligible(customerId, {
+        accessibleTeamIds: isRestrictedRole ? getUserTeamIds(req) : undefined,
+      });
+
+      return sendSuccess(res, items, "Broadcast-eligible channels retrieved");
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async connect(req: Request, res: Response, next: NextFunction) {
     try {
       const input = z

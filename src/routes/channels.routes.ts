@@ -12,6 +12,9 @@ router.put("/whatsapp/profile", requireAnyPermission("integrations.manage", "cha
 // Agent / Manager / Owner accessible channels
 router.get("/accessible", requireAnyPermission("channels.view_assigned", "channels.view", "integrations.view"), channelsController.listAccessible);
 
+// Broadcast-eligible connected channels for campaign creation
+router.get("/broadcast-eligible", requireAnyPermission("campaigns.manage", "campaigns.view"), channelsController.listBroadcastEligible);
+
 // List channels (Owner sees all; restricted roles see only assigned team channels)
 router.get("/", requireAnyPermission("channels.view", "channels.view_assigned", "integrations.view"), channelsController.list);
 

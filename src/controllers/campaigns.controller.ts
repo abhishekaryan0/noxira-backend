@@ -65,8 +65,10 @@ export const campaignsController = {
           customerId: z.string().optional(),
           campaignName: z.string().min(2).max(120),
           description: z.string().optional(),
-          channels: z.array(z.enum(["whatsapp", "messenger", "instagram", "telegram"])).min(1),
-          selectedChannelIds: z.array(z.string()).default([]),
+          channels: z.array(z.enum(["whatsapp", "messenger", "instagram", "telegram"])).optional().default([]),
+          selectedChannelIds: z
+            .array(z.string().uuid("Invalid channel connection ID"))
+            .min(1, "Select at least one active connected channel"),
           audienceType: z.enum(["all", "filtered", "manual"]).default("all"),
           targetCount: z.coerce.number().int().min(0).default(0),
           excludedCount: z.coerce.number().int().min(0).optional(),
@@ -85,7 +87,14 @@ export const campaignsController = {
         .parse(req.body);
       const customerId = resolveTenantCustomerId(req, input.customerId);
       if (!customerId) throw ApiError.badRequest("customerId is required");
-      const item = await campaignsService.createBroadcast(customerId, input);
+      const actorTeamIds = Array.from(
+        new Set([...(req.user?.teamIds || []), ...(req.user?.teamId ? [req.user.teamId] : [])]),
+      );
+      const item = await campaignsService.createBroadcast(customerId, input, {
+        workspaceRole: req.user?.workspaceRole,
+        permissions: req.user?.permissions || [],
+        teamIds: actorTeamIds,
+      });
       return sendSuccess(res, item, "Broadcast campaign created", 201);
     } catch (err) {
       next(err);
