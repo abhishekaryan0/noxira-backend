@@ -1,0 +1,94 @@
+model Team {
+  id          String          @id @default(uuid()) @db.Uuid
+  customerId  String          @map("customer_id") @db.Uuid
+  customer    CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  status      AccountStatus   @default(ACTIVE)
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  deletedAt   DateTime?       @map("deleted_at")
+
+  members       TeamMember[]
+  memberships   TeamMembership[]
+  invitations   TeamInvitation[]
+  channelAccess ChannelTeamAccess[]
+  conversations Conversation[]
+
+  @@unique([customerId, name])
+  @@index([customerId, status])
+  @@map("teams")
+}
+
+model TeamMember {
+  id                     String              @id @default(uuid()) @db.Uuid
+  customerId             String              @map("customer_id") @db.Uuid
+  customer               CustomerProfile     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  userId                 String?             @map("user_id") @db.Uuid
+  user                   User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  teamId                 String?             @map("team_id") @db.Uuid
+  team                   Team?               @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  name                   String
+  email                  String
+  role                   TeamMemberRole      @default(AGENT)
+  status                 TeamMemberStatus    @default(OFFLINE)
+  accountStatus          AccountStatus       @default(ACTIVE) @map("account_status")
+  avatar                 String?
+  activeChats            Int                 @default(0) @map("active_chats")
+  maxActiveConversations Int                 @default(10) @map("max_active_conversations")
+  capacityEnabled        Boolean             @default(true) @map("capacity_enabled")
+  lastSeenAt             DateTime?           @map("last_seen_at")
+  lastHeartbeatAt        DateTime?           @map("last_heartbeat_at")
+  channels               SocialChannelType[]
+  customPermissions      String[]            @default([]) @map("custom_permissions")
+  createdAt              DateTime            @default(now()) @map("created_at")
+  updatedAt              DateTime            @updatedAt @map("updated_at")
+  deletedAt              DateTime?           @map("deleted_at")
+
+  memberships           TeamMembership[]
+  assignedConversations Conversation[]
+
+  @@unique([customerId, email])
+  @@index([customerId, status])
+  @@index([customerId, accountStatus])
+  @@index([teamId])
+  @@map("team_members")
+}
+
+model TeamInvitation {
+  id                     String                   @id @default(uuid()) @db.Uuid
+  customerId             String                   @map("customer_id") @db.Uuid
+  customer               CustomerProfile          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  teamId                 String?                  @map("team_id") @db.Uuid
+  team                   Team?                    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  name                   String
+  email                  String
+  invitedRole            TeamMemberRole           @default(AGENT) @map("invited_role")
+  maxActiveConversations Int                      @default(10) @map("max_active_conversations")
+  welcomeMessage         String?                  @map("welcome_message")
+  tokenHash              String                   @unique @map("token_hash")
+  status                 InvitationStatus         @default(PENDING)
+  deliveryStatus         InvitationDeliveryStatus @default(PENDING_DELIVERY) @map("delivery_status")
+  expiresAt              DateTime                 @map("expires_at")
+  acceptedAt             DateTime?                @map("accepted_at")
+  invitedById            String?                  @map("invited_by_id") @db.Uuid
+  createdAt              DateTime                 @default(now()) @map("created_at")
+
+  @@index([customerId, status])
+  @@index([customerId, email])
+  @@map("team_invitations")
+}
+
+model TeamMembership {
+  id           String     @id @default(uuid()) @db.Uuid
+  customerId   String     @map("customer_id") @db.Uuid
+  teamId       String     @map("team_id") @db.Uuid
+  team         Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamMemberId String     @map("team_member_id") @db.Uuid
+  teamMember   TeamMember @relation(fields: [teamMemberId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@unique([teamId, teamMemberId])
+  @@index([customerId, teamMemberId])
+  @@map("team_memberships")
+}

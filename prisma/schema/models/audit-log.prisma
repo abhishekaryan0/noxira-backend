@@ -1,0 +1,38 @@
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  customerId String?  @map("customer_id") @db.Uuid
+  action     String
+  resource   String
+  resourceId String?  @map("resource_id")
+  details    String?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([customerId, createdAt])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model BillingAuditLog {
+  id            String           @id @default(uuid()) @db.Uuid
+  customerId    String?          @map("customer_id") @db.Uuid
+  customer      CustomerProfile? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  actorId       String?          @map("actor_id") @db.Uuid
+  actorRole     String?          @map("actor_role")
+  action        String
+  resource      String
+  resourceId    String?          @map("resource_id")
+  previousState Json?            @map("previous_state")
+  newState      Json?            @map("new_state")
+  reason        String?
+  ipAddress     String?          @map("ip_address")
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@index([action])
+  @@map("billing_audit_logs")
+}

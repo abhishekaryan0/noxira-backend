@@ -1,0 +1,324 @@
+model Plan {
+  id              String         @id @default(uuid()) @db.Uuid
+  key             String         @unique
+  name            String
+  description     String?
+  status          PlanStatus     @default(DRAFT)
+  visibility      PlanVisibility @default(PUBLIC)
+  isFeatured      Boolean        @default(false) @map("is_featured")
+  isEnterprise    Boolean        @default(false) @map("is_enterprise")
+  displayOrder    Int            @default(0) @map("display_order")
+  currency        String         @default("INR")
+  trialDays       Int            @default(0) @map("trial_days")
+  gracePeriodDays Int            @default(3) @map("grace_period_days")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  versions      PlanVersion[]
+  subscriptions Subscription[]
+
+  @@index([status, visibility, displayOrder])
+  @@map("plans")
+}
+
+model PlanVersion {
+  id                         String          @id @default(uuid()) @db.Uuid
+  planId                     String          @map("plan_id") @db.Uuid
+  plan                       Plan            @relation(fields: [planId], references: [id], onDelete: Cascade)
+  version                    Int
+  isCurrent                  Boolean         @default(true) @map("is_current")
+  monthlyPrice               Decimal         @default(0.00) @map("monthly_price") @db.Decimal(12, 2)
+  annualPrice                Decimal         @default(0.00) @map("annual_price") @db.Decimal(12, 2)
+  currency                   String          @default("INR")
+  billingInterval            BillingInterval @default(MONTHLY) @map("billing_interval")
+  overagePolicy              OveragePolicy   @default(BLOCK) @map("overage_policy")
+  additionalSeatPrice        Decimal?        @map("additional_seat_price") @db.Decimal(12, 2)
+  additionalChannelPrice     Decimal?        @map("additional_channel_price") @db.Decimal(12, 2)
+  usageResetPolicy           String          @default("MONTHLY_PERIOD") @map("usage_reset_policy")
+  upgradePolicy              String          @default("IMMEDIATE_PRORATED") @map("upgrade_policy")
+  downgradePolicy            String          @default("NEXT_PERIOD") @map("downgrade_policy")
+  trialRequiresPaymentMethod Boolean         @default(false) @map("trial_requires_payment_method")
+  addOnEligible              Boolean         @default(true) @map("add_on_eligible")
+  metadata                   Json?
+  createdById                String?         @map("created_by_id") @db.Uuid
+  createdAt                  DateTime        @default(now()) @map("created_at")
+
+  features      PlanFeature[]
+  limits        PlanLimit[]
+  subscriptions Subscription[]
+
+  @@unique([planId, version])
+  @@index([planId, isCurrent])
+  @@map("plan_versions")
+}
+
+model PlanFeature {
+  id            String      @id @default(uuid()) @db.Uuid
+  planVersionId String      @map("plan_version_id") @db.Uuid
+  planVersion   PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  featureKey    String      @map("feature_key")
+  enabled       Boolean     @default(false)
+  config        Json?
+
+  @@unique([planVersionId, featureKey])
+  @@index([featureKey])
+  @@map("plan_features")
+}
+
+model PlanLimit {
+  id            String      @id @default(uuid()) @db.Uuid
+  planVersionId String      @map("plan_version_id") @db.Uuid
+  planVersion   PlanVersion @relation(fields: [planVersionId], references: [id], onDelete: Cascade)
+  limitKey      String      @map("limit_key")
+  limitValue    Int?        @map("limit_value")
+  isUnlimited   Boolean     @default(false) @map("is_unlimited")
+  resetPeriod   String?     @map("reset_period")
+
+  @@unique([planVersionId, limitKey])
+  @@index([limitKey])
+  @@map("plan_limits")
+}
+
+model AddOn {
+  id               String            @id @default(uuid()) @db.Uuid
+  key              String            @unique
+  name             String
+  description      String?
+  pricingModel     AddOnPricingModel @default(PER_UNIT) @map("pricing_model")
+  price            Decimal           @db.Decimal(12, 2)
+  currency         String            @default("INR")
+  billingInterval  BillingInterval   @default(MONTHLY) @map("billing_interval")
+  supportsQuantity Boolean           @default(true) @map("supports_quantity")
+  maxQuantity      Int?              @map("max_quantity")
+  isActive         Boolean           @default(true) @map("is_active")
+  eligiblePlanKeys String[]          @default([]) @map("eligible_plan_keys")
+  entitlementType  String            @map("entitlement_type")
+  entitlementKey   String            @map("entitlement_key")
+  entitlementValue Int?              @map("entitlement_value")
+  taxRate          Decimal?          @map("tax_rate") @db.Decimal(5, 2)
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+
+  workspaceAddOns WorkspaceAddOn[]
+
+  @@index([isActive])
+  @@map("add_ons")
+}
+
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  customerId             String             @map("customer_id") @db.Uuid
+  customer               CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  planId                 String             @map("plan_id") @db.Uuid
+  plan                   Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  planVersionId          String             @map("plan_version_id") @db.Uuid
+  planVersion            PlanVersion        @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  status                 SubscriptionStatus @default(PAYMENT_PENDING)
+  billingInterval        BillingInterval    @default(MONTHLY) @map("billing_interval")
+  currency               String             @default("INR")
+  unitAmount             Decimal            @default(0.00) @map("unit_amount") @db.Decimal(12, 2)
+  currentPeriodStart     DateTime           @map("current_period_start")
+  currentPeriodEnd       DateTime           @map("current_period_end")
+  trialStart             DateTime?          @map("trial_start")
+  trialEnd               DateTime?          @map("trial_end")
+  gracePeriodEnd         DateTime?          @map("grace_period_end")
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at")
+  cancellationReason     String?            @map("cancellation_reason")
+  scheduledPlanId        String?            @map("scheduled_plan_id") @db.Uuid
+  scheduledPlanVersionId String?            @map("scheduled_plan_version_id") @db.Uuid
+  scheduledInterval      BillingInterval?   @map("scheduled_interval")
+  gatewayProvider        String?            @map("gateway_provider")
+  gatewaySubscriptionId  String?            @map("gateway_subscription_id")
+  gatewayCustomerId      String?            @map("gateway_customer_id")
+  autoRenew              Boolean            @default(true) @map("auto_renew")
+  isComplimentary        Boolean            @default(false) @map("is_complimentary")
+  isCurrent              Boolean            @default(true) @map("is_current")
+  metadata               Json?
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  items           SubscriptionItem[]
+  history         SubscriptionHistory[]
+  workspaceAddOns WorkspaceAddOn[]
+  invoices        Invoice[]
+  payments        Payment[]
+
+  @@index([customerId, isCurrent, status])
+  @@index([planId, isCurrent])
+  @@index([status, currentPeriodEnd])
+  @@index([gatewaySubscriptionId])
+  @@map("subscriptions")
+}
+
+model SubscriptionItem {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @map("subscription_id") @db.Uuid
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  itemType       String       @map("item_type")
+  referenceId    String?      @map("reference_id")
+  description    String
+  quantity       Int          @default(1)
+  unitPrice      Decimal      @map("unit_price") @db.Decimal(12, 2)
+  totalPrice     Decimal      @map("total_price") @db.Decimal(12, 2)
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([subscriptionId])
+  @@map("subscription_items")
+}
+
+model SubscriptionHistory {
+  id                String          @id @default(uuid()) @db.Uuid
+  subscriptionId    String          @map("subscription_id") @db.Uuid
+  subscription      Subscription    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  customerId        String          @map("customer_id") @db.Uuid
+  customer          CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  eventType         String          @map("event_type")
+  fromPlanId        String?         @map("from_plan_id") @db.Uuid
+  toPlanId          String?         @map("to_plan_id") @db.Uuid
+  fromPlanVersionId String?         @map("from_plan_version_id") @db.Uuid
+  toPlanVersionId   String?         @map("to_plan_version_id") @db.Uuid
+  fromStatus        String?         @map("from_status")
+  toStatus          String?         @map("to_status")
+  actorId           String?         @map("actor_id") @db.Uuid
+  reason            String?
+  metadata          Json?
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_history")
+}
+
+model WorkspaceAddOn {
+  id             String          @id @default(uuid()) @db.Uuid
+  customerId     String          @map("customer_id") @db.Uuid
+  customer       CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscriptionId String?         @map("subscription_id") @db.Uuid
+  subscription   Subscription?   @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  addOnId        String          @map("add_on_id") @db.Uuid
+  addOn          AddOn           @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+  quantity       Int             @default(1)
+  unitPrice      Decimal         @map("unit_price") @db.Decimal(12, 2)
+  status         String          @default("ACTIVE")
+  activatedAt    DateTime        @default(now()) @map("activated_at")
+  expiresAt      DateTime?       @map("expires_at")
+  cancelledAt    DateTime?       @map("cancelled_at")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  @@index([customerId, status])
+  @@index([addOnId])
+  @@map("workspace_add_ons")
+}
+
+model EntitlementOverride {
+  id           String          @id @default(uuid()) @db.Uuid
+  customerId   String          @map("customer_id") @db.Uuid
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  key          String
+  overrideType String          @map("override_type")
+  boolValue    Boolean?        @map("bool_value")
+  limitValue   Int?            @map("limit_value")
+  isUnlimited  Boolean         @default(false) @map("is_unlimited")
+  reason       String
+  grantedById  String?         @map("granted_by_id") @db.Uuid
+  expiresAt    DateTime?       @map("expires_at")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  @@unique([customerId, key])
+  @@index([customerId])
+  @@map("entitlement_overrides")
+}
+
+model UsageEvent {
+  id                 String          @id @default(uuid()) @db.Uuid
+  customerId         String          @map("customer_id") @db.Uuid
+  customer           CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  usageType          String          @map("usage_type")
+  quantity           Decimal         @db.Decimal(18, 4)
+  unit               UsageUnit       @default(COUNT)
+  sourceModule       String          @map("source_module")
+  sourceRecordId     String?         @map("source_record_id")
+  idempotencyKey     String          @unique @map("idempotency_key")
+  billingPeriodStart DateTime        @map("billing_period_start")
+  billingPeriodEnd   DateTime        @map("billing_period_end")
+  occurredAt         DateTime        @default(now()) @map("occurred_at")
+  recordedAt         DateTime        @default(now()) @map("recorded_at")
+  pricingVersionId   String?         @map("pricing_version_id")
+  metadata           Json?
+
+  providerCosts ProviderCost[]
+
+  @@index([customerId, usageType, billingPeriodStart])
+  @@index([sourceModule, sourceRecordId])
+  @@map("usage_events")
+}
+
+model UsageCounter {
+  id            String          @id @default(uuid()) @db.Uuid
+  customerId    String          @map("customer_id") @db.Uuid
+  customer      CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  limitKey      String          @map("limit_key")
+  periodStart   DateTime        @map("period_start")
+  periodEnd     DateTime        @map("period_end")
+  usedValue     Decimal         @default(0) @map("used_value") @db.Decimal(18, 4)
+  reservedValue Decimal         @default(0) @map("reserved_value") @db.Decimal(18, 4)
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  @@unique([customerId, limitKey, periodStart])
+  @@index([customerId, periodStart, periodEnd])
+  @@map("usage_counters")
+}
+
+model UsagePricing {
+  id            String    @id @default(uuid()) @db.Uuid
+  channel       String
+  provider      String
+  countryCode   String    @default("IN") @map("country_code")
+  category      String
+  route         String    @default("default")
+  currency      String    @default("INR")
+  providerCost  Decimal   @map("provider_cost") @db.Decimal(10, 4)
+  markupAmount  Decimal   @map("markup_amount") @db.Decimal(10, 4)
+  customerPrice Decimal   @map("customer_price") @db.Decimal(10, 4)
+  taxRate       Decimal   @default(18.00) @map("tax_rate") @db.Decimal(5, 2)
+  effectiveFrom DateTime  @default(now()) @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  providerCosts ProviderCost[]
+
+  @@index([channel, countryCode, category, isActive])
+  @@map("usage_pricing")
+}
+
+model ProviderCost {
+  id                   String               @id @default(uuid()) @db.Uuid
+  customerId           String               @map("customer_id") @db.Uuid
+  customer             CustomerProfile      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  channel              String
+  provider             String
+  externalMessageId    String?              @unique @map("external_message_id")
+  usageEventId         String?              @map("usage_event_id") @db.Uuid
+  usageEvent           UsageEvent?          @relation(fields: [usageEventId], references: [id], onDelete: SetNull)
+  usagePricingId       String?              @map("usage_pricing_id") @db.Uuid
+  usagePricing         UsagePricing?        @relation(fields: [usagePricingId], references: [id], onDelete: SetNull)
+  providerCost         Decimal              @map("provider_cost") @db.Decimal(10, 4)
+  markupAmount         Decimal              @map("markup_amount") @db.Decimal(10, 4)
+  customerCharge       Decimal              @map("customer_charge") @db.Decimal(10, 4)
+  taxAmount            Decimal              @default(0) @map("tax_amount") @db.Decimal(10, 4)
+  totalCharge          Decimal              @map("total_charge") @db.Decimal(10, 4)
+  reconciliationStatus ReconciliationStatus @default(PENDING) @map("reconciliation_status")
+  failureReason        String?              @map("failure_reason")
+  reconciledAt         DateTime?            @map("reconciled_at")
+  createdAt            DateTime             @default(now()) @map("created_at")
+  updatedAt            DateTime             @updatedAt @map("updated_at")
+
+  @@index([customerId, channel, createdAt])
+  @@index([reconciliationStatus])
+  @@map("provider_costs")
+}

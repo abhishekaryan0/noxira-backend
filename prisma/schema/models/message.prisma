@@ -1,0 +1,154 @@
+model ChatMessage {
+  id                String             @id @default(uuid()) @db.Uuid
+  customerId        String?            @map("customer_id") @db.Uuid
+  conversationId    String             @map("conversation_id") @db.Uuid
+  conversation      Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  channelId         String?            @map("channel_id") @db.Uuid
+  senderUserId      String?            @map("sender_user_id") @db.Uuid
+  providerMessageId String?            @unique @map("provider_message_id")
+  clientMessageId   String?            @map("client_message_id")
+  sender            MessageSenderType
+  senderName        String             @map("sender_name")
+  senderAvatar      String?            @map("sender_avatar")
+  content           String
+  status            ChatDeliveryStatus @default(SENDING)
+  errorReason       String?            @map("error_reason")
+  channelType       SocialChannelType  @map("channel_type")
+  isInternalNote    Boolean            @default(false) @map("is_internal_note")
+  attachments       Json?
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([conversationId, clientMessageId])
+  @@index([customerId, createdAt])
+  @@index([conversationId, createdAt])
+  @@index([conversationId, isInternalNote, createdAt])
+  @@map("chat_messages")
+}
+
+model SavedReply {
+  id         String             @id @default(uuid()) @db.Uuid
+  customerId String             @map("customer_id") @db.Uuid
+  customer   CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  title      String
+  shortcut   String
+  content    String
+  category   SavedReplyCategory @default(GREETING)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  @@unique([customerId, shortcut])
+  @@index([customerId, category])
+  @@map("saved_replies")
+}
+
+// ============================================================================
+// 6. CAMPAIGNS, SOCIAL BROADCASTS, TEMPLATES & DLT HEADERS
+// ============================================================================
+
+model SenderHeader {
+  id           String          @id @default(uuid()) @db.Uuid
+  customerId   String          @map("customer_id") @db.Uuid
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerName String          @map("customer_name")
+  header       String
+  category     String
+  dltEntityId  String          @map("dlt_entity_id")
+  dltOperator  String          @map("dlt_operator")
+  description  String?
+  status       HeaderStatus    @default(PENDING)
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@index([header])
+  @@index([status])
+  @@map("sender_headers")
+}
+
+model Template {
+  id             String           @id @default(uuid()) @db.Uuid
+  customerId     String?          @map("customer_id") @db.Uuid
+  customer       CustomerProfile? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name           String
+  channel        String
+  category       String
+  language       String           @default("English")
+  content        String
+  dltTemplateId  String?          @map("dlt_template_id")
+  metaTemplateId String?          @map("meta_template_id")
+  senderHeader   String?          @map("sender_header")
+  approvalStatus String           @default("approved") @map("approval_status")
+  variables      String[]
+  buttons        Json?
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@index([channel, approvalStatus])
+  @@map("templates")
+}
+
+// ============================================================================
+// 8. TELECOM SWITCHING, SUPPLIERS, ROUTING, LOGS & WEBHOOKS
+// ============================================================================
+
+model Supplier {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String
+  channel         String
+  status          String   @default("connected")
+  costPerMessage  Decimal  @map("cost_per_message") @db.Decimal(6, 4)
+  totalMessages   Int      @default(0) @map("total_messages")
+  successRate     Decimal  @default(99.0) @map("success_rate") @db.Decimal(5, 2)
+  failedCount     Int      @default(0) @map("failed_count")
+  apiEndpoint     String   @map("api_endpoint")
+  encryptedApiKey String?  @map("encrypted_api_key")
+  tps             Int      @default(50)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([channel, status])
+  @@map("suppliers")
+}
+
+model RoutingRule {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String
+  channel          String
+  messageType      String   @map("message_type")
+  primarySupplier  String   @map("primary_supplier")
+  fallbackSupplier String   @map("fallback_supplier")
+  priority         Int      @default(1)
+  ratePerMsg       Decimal  @map("rate_per_msg") @db.Decimal(6, 4)
+  status           String   @default("active")
+  condition        String?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([channel, messageType, status])
+  @@map("routing_rules")
+}
+
+model MessageLog {
+  id                String          @id @default(uuid()) @db.Uuid
+  customerId        String          @map("customer_id") @db.Uuid
+  customer          CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerName      String          @map("customer_name")
+  channel           String
+  senderId          String          @map("sender_id")
+  recipient         String
+  route             String
+  cost              Decimal         @db.Decimal(6, 4)
+  supplierCost      Decimal         @map("supplier_cost") @db.Decimal(6, 4)
+  status            String          @default("delivered")
+  providerMessageId String?         @unique @map("provider_message_id")
+  errorCode         String?         @map("error_code")
+  timestamp         DateTime        @default(now())
+
+  @@index([customerId, timestamp])
+  @@index([channel])
+  @@index([status])
+  @@index([recipient])
+  @@map("message_logs")
+}

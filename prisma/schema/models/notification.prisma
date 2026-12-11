@@ -1,0 +1,38 @@
+model BillingNotification {
+  id         String                  @id @default(uuid()) @db.Uuid
+  customerId String                  @map("customer_id") @db.Uuid
+  customer   CustomerProfile         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type       BillingNotificationType
+  title      String
+  message    String
+  channel    String                  @default("IN_APP")
+  dedupeKey  String                  @unique @map("dedupe_key")
+  isRead     Boolean                 @default(false) @map("is_read")
+  metadata   Json?
+  sentAt     DateTime                @default(now()) @map("sent_at")
+  createdAt  DateTime                @default(now()) @map("created_at")
+
+  @@index([customerId, isRead, createdAt])
+  @@map("billing_notifications")
+}
+
+model AppNotification {
+  id              String          @id @default(uuid()) @db.Uuid
+  customerId      String          @map("customer_id") @db.Uuid
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  recipientUserId String          @map("recipient_user_id") @db.Uuid
+  recipientUser   User            @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+  type            String
+  title           String
+  description     String
+  entityType      String?         @map("entity_type")
+  entityId        String?         @map("entity_id")
+  dedupeKey       String?         @unique @map("dedupe_key")
+  isRead          Boolean         @default(false) @map("is_read")
+  readAt          DateTime?       @map("read_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([customerId, recipientUserId, isRead, createdAt])
+  @@index([recipientUserId, createdAt])
+  @@map("app_notifications")
+}

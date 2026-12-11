@@ -1,0 +1,52 @@
+// ============================================================================
+// 7. WALLET, BILLING, INVOICES & PRICING
+// ============================================================================
+
+model WalletTransaction {
+  id              String          @id @default(uuid()) @db.Uuid
+  customerId      String          @map("customer_id") @db.Uuid
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  walletId        String?         @map("wallet_id") @db.Uuid
+  wallet          Wallet?         @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  type            TransactionType
+  amount          Decimal         @db.Decimal(12, 2)
+  previousBalance Decimal         @map("previous_balance") @db.Decimal(12, 2)
+  newBalance      Decimal         @map("new_balance") @db.Decimal(12, 2)
+  reference       String
+  description     String?
+  channel         String?
+  paymentMethod   String?         @map("payment_method")
+  idempotencyKey  String?         @unique @map("idempotency_key")
+  status          String          @default("COMPLETED")
+  actorId         String?         @map("actor_id") @db.Uuid
+  metadata        Json?
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@index([walletId, createdAt])
+  @@index([type])
+  @@map("wallet_transactions")
+}
+
+model Wallet {
+  id                    String          @id @default(uuid()) @db.Uuid
+  customerId            String          @unique @map("customer_id") @db.Uuid
+  customer              CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  currency              String          @default("INR")
+  balance               Decimal         @default(0.00) @db.Decimal(12, 2)
+  reservedBalance       Decimal         @default(0.00) @map("reserved_balance") @db.Decimal(12, 2)
+  minBalanceAlert       Decimal         @default(500.00) @map("min_balance_alert") @db.Decimal(12, 2)
+  dailySpendLimit       Decimal?        @map("daily_spend_limit") @db.Decimal(12, 2)
+  monthlySpendLimit     Decimal?        @map("monthly_spend_limit") @db.Decimal(12, 2)
+  autoRechargeEnabled   Boolean         @default(false) @map("auto_recharge_enabled")
+  autoRechargeAmount    Decimal?        @map("auto_recharge_amount") @db.Decimal(12, 2)
+  autoRechargeThreshold Decimal?        @map("auto_recharge_threshold") @db.Decimal(12, 2)
+  isPostpaidApproved    Boolean         @default(false) @map("is_postpaid_approved")
+  postpaidCreditLimit   Decimal         @default(0.00) @map("postpaid_credit_limit") @db.Decimal(12, 2)
+  createdAt             DateTime        @default(now()) @map("created_at")
+  updatedAt             DateTime        @updatedAt @map("updated_at")
+
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}

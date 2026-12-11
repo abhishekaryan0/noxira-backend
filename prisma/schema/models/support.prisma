@@ -1,0 +1,35 @@
+// ============================================================================
+// 9. SUPPORT TICKETS & PLATFORM SETTINGS
+// ============================================================================
+
+model SupportTicket {
+  id           String          @id @default(uuid()) @db.Uuid
+  customerId   String          @map("customer_id") @db.Uuid
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerName String          @map("customer_name")
+  subject      String
+  category     String
+  priority     String          @default("medium")
+  status       String          @default("open")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  messages TicketMessage[]
+
+  @@index([customerId, status])
+  @@index([status])
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id         String        @id @default(uuid()) @db.Uuid
+  ticketId   String        @map("ticket_id") @db.Uuid
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  sender     String
+  senderName String        @map("sender_name")
+  message    String
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}

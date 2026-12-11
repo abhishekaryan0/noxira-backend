@@ -1,0 +1,137 @@
+// ============================================================================
+// 3. CONNECTED CHANNELS & WHATSAPP PROFILE
+// ============================================================================
+
+model ConnectedChannel {
+  id                       String                  @id @default(uuid()) @db.Uuid
+  customerId               String                  @map("customer_id") @db.Uuid
+  customer                 CustomerProfile         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  channelType              SocialChannelType       @map("channel_type")
+  name                     String
+  username                 String?
+  identifier               String
+  profileImage             String?                 @map("profile_image")
+  status                   ChannelConnectionStatus @default(CONNECTED)
+  connectionType           String                  @default("DEFAULT") @map("connection_type")
+  connectionIdentifier     String?                 @unique @map("connection_identifier")
+  telegramUserId           String?                 @map("telegram_user_id")
+  telegramUsername         String?                 @map("telegram_username")
+  telegramBotId            String?                 @map("telegram_bot_id")
+  telegramBotUsername      String?                 @map("telegram_bot_username")
+  botDisplayName           String?                 @map("bot_display_name")
+  encryptedCredentials     String?                 @map("encrypted_credentials")
+  encryptedSession         String?                 @map("encrypted_session")
+  encryptedBotToken        String?                 @map("encrypted_bot_token")
+  encryptedWebhookSecret   String?                 @map("encrypted_webhook_secret")
+  sessionEncryptionVersion Int                     @default(1) @map("session_encryption_version")
+  syncStatus               String?                 @map("sync_status")
+  lastWebhookAt            DateTime?               @map("last_webhook_at")
+  webhookPendingCount      Int                     @default(0) @map("webhook_pending_count")
+  webhookLastErrorDate     DateTime?               @map("webhook_last_error_date")
+  lastError                String?                 @map("last_error")
+  disconnectedAt           DateTime?               @map("disconnected_at")
+  webhookUrl               String?                 @map("webhook_url")
+  webhookStatus            WebhookHealthStatus     @default(HEALTHY) @map("webhook_status")
+  autoReplyEnabled         Boolean                 @default(false) @map("auto_reply_enabled")
+  defaultRoutingTeamId     String?                 @map("default_routing_team_id") @db.Uuid
+  routingStrategy          RoutingStrategy         @default(MANUAL) @map("routing_strategy")
+  roundRobinCursor         Int                     @default(0) @map("round_robin_cursor")
+  unreadCount              Int                     @default(0) @map("unread_count")
+  totalConversations       Int                     @default(0) @map("total_conversations")
+  connectedAt              DateTime                @default(now()) @map("connected_at")
+  lastSyncAt               DateTime                @default(now()) @map("last_sync_at")
+  createdAt                DateTime                @default(now()) @map("created_at")
+  updatedAt                DateTime                @updatedAt @map("updated_at")
+
+  conversations Conversation[]
+  teamAccess    ChannelTeamAccess[]
+
+  @@index([customerId, channelType])
+  @@index([channelType, identifier])
+  @@index([channelType, telegramUserId])
+  @@index([channelType, telegramBotId])
+  @@index([status])
+  @@map("connected_channels")
+}
+
+model TelegramWebhookUpdate {
+  id          String   @id @default(uuid()) @db.Uuid
+  channelId   String   @map("channel_id") @db.Uuid
+  updateId    BigInt   @map("update_id")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@unique([channelId, updateId])
+  @@index([processedAt])
+  @@map("telegram_webhook_updates")
+}
+
+model TelegramAuthAttempt {
+  id                 String   @id @default(uuid()) @db.Uuid
+  customerId         String   @map("customer_id") @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  phoneMasked        String   @map("phone_masked")
+  phoneHash          String   @map("phone_hash")
+  encryptedAuthState String   @map("encrypted_auth_state")
+  state              String   @default("CODE_SENT")
+  passwordHint       String?  @map("password_hint")
+  attemptsCount      Int      @default(0) @map("attempts_count")
+  expiresAt          DateTime @map("expires_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([customerId, state])
+  @@index([expiresAt])
+  @@map("telegram_auth_attempts")
+}
+
+model ChannelTeamAccess {
+  id                   String           @id @default(uuid()) @db.Uuid
+  customerId           String           @map("customer_id") @db.Uuid
+  customer             CustomerProfile  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  channelConnectionId  String           @map("channel_connection_id") @db.Uuid
+  channelConnection    ConnectedChannel @relation(fields: [channelConnectionId], references: [id], onDelete: Cascade)
+  teamId               String           @map("team_id") @db.Uuid
+  team                 Team             @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  isDefaultRoutingTeam Boolean          @default(false) @map("is_default_routing_team")
+  grantedByUserId      String?          @map("granted_by_user_id") @db.Uuid
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+
+  @@unique([channelConnectionId, teamId])
+  @@index([customerId, teamId])
+  @@index([customerId, channelConnectionId])
+  @@map("channel_team_access")
+}
+
+model WhatsAppProfile {
+  id            String          @id @default(uuid()) @db.Uuid
+  customerId    String          @unique @map("customer_id") @db.Uuid
+  customer      CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  displayName   String          @map("display_name")
+  phoneNumber   String          @map("phone_number")
+  wabaId        String          @map("waba_id")
+  qualityRating String          @default("High") @map("quality_rating")
+  messagingTier String          @default("Tier 2 (10,000 unique recipients / 24h)") @map("messaging_tier")
+  verifiedBadge Boolean         @default(true) @map("verified_badge")
+  webhookStatus String          @default("active") @map("webhook_status")
+  about         String?
+  category      String?
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  @@map("whatsapp_profiles")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String
+  eventId     String    @unique @map("event_id")
+  payload     Json
+  status      String    @default("PROCESSED")
+  error       String?
+  processedAt DateTime? @map("processed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([provider, createdAt])
+  @@map("webhook_events")
+}

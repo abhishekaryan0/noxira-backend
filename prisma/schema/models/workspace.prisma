@@ -1,0 +1,136 @@
+// ============================================================================
+// 2. ORGANIZATIONS (CUSTOMERS & AGENCIES) AND TEAMS
+// ============================================================================
+
+model CustomerProfile {
+  id               String        @id @default(uuid()) @db.Uuid
+  userId           String?       @unique @map("user_id") @db.Uuid
+  user             User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName     String        @map("business_name")
+  ownerName        String        @map("owner_name")
+  email            String        @unique
+  mobile           String
+  businessCategory String        @map("business_category")
+  city             String
+  state            String
+  gstin            String?
+  dltEntityId      String        @map("dlt_entity_id")
+  walletBalance    Decimal       @default(0.00) @map("wallet_balance") @db.Decimal(12, 2)
+  totalMessages    Int           @default(0) @map("total_messages")
+  accountStatus    AccountStatus @default(ACTIVE) @map("account_status")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  deletedAt        DateTime?     @map("deleted_at")
+
+  campaigns          Campaign[]
+  broadcastCampaigns BroadcastCampaign[]
+  transactions       WalletTransaction[]
+  invoices           Invoice[]
+  senderHeaders      SenderHeader[]
+  whatsappProfile    WhatsAppProfile?
+  contacts           Contact[]
+  contactGroups      ContactGroup[]
+  supportTickets     SupportTicket[]
+  messageLogs        MessageLog[]
+  connectedChannels  ConnectedChannel[]
+  conversations      Conversation[]
+  savedReplies       SavedReply[]
+  teamMembers        TeamMember[]
+  teams              Team[]
+  teamInvitations    TeamInvitation[]
+  channelTeamAccess  ChannelTeamAccess[]
+  templates          Template[]
+  websiteWidgets     WebsiteWidget[]
+
+  subscriptions         Subscription[]
+  subscriptionHistories SubscriptionHistory[]
+  workspaceAddOns       WorkspaceAddOn[]
+  entitlementOverrides  EntitlementOverride[]
+  usageEvents           UsageEvent[]
+  usageCounters         UsageCounter[]
+  providerCosts         ProviderCost[]
+  wallet                Wallet?
+  payments              Payment[]
+  paymentMethods        PaymentMethod[]
+  billingAdjustments    BillingAdjustment[]
+  billingAddress        BillingAddress?
+  billingAuditLogs      BillingAuditLog[]
+  billingNotifications  BillingNotification[]
+  appNotifications      AppNotification[]
+
+  @@index([email])
+  @@index([mobile])
+  @@index([businessCategory])
+  @@index([accountStatus])
+  @@map("customer_profiles")
+}
+
+model AgencyProfile {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String?       @unique @map("user_id") @db.Uuid
+  user            User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agencyName      String        @map("agency_name")
+  ownerName       String        @map("owner_name")
+  email           String        @unique
+  phone           String
+  city            String
+  state           String
+  walletBalance   Decimal       @default(0.00) @map("wallet_balance") @db.Decimal(12, 2)
+  clientCount     Int           @default(0) @map("client_count")
+  pricingDiscount Decimal       @default(10.0) @map("pricing_discount") @db.Decimal(5, 2)
+  accountStatus   AccountStatus @default(ACTIVE) @map("account_status")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  deletedAt       DateTime?     @map("deleted_at")
+
+  @@index([email])
+  @@map("agency_profiles")
+}
+
+model PlatformSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+model PlatformBrandSettings {
+  id                   String   @id @default(uuid()) @db.Uuid
+  key                  String   @unique @default("default")
+  applicationName      String   @default("Noxira") @map("application_name")
+  applicationTagline   String   @default("Powering Business Communication") @map("application_tagline")
+  supportEmail         String   @default("support@noxira.io") @map("support_email")
+  applicationLogo      String?  @map("application_logo")
+  applicationLogoLight String?  @map("application_logo_light")
+  applicationLogoDark  String?  @map("application_logo_dark")
+  applicationIcon      String?  @map("application_icon")
+  favicon              String?  @map("favicon")
+  loginLogo            String?  @map("login_logo")
+  appIcon              String?  @map("app_icon")
+  version              Int      @default(1)
+  updatedById          String?  @map("updated_by_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_brand_settings")
+}
+
+model BrandAsset {
+  id              String   @id @default(uuid()) @db.Uuid
+  slot            String
+  fileName        String   @map("file_name")
+  mimeType        String   @map("mime_type")
+  sizeBytes       Int      @map("size_bytes")
+  width           Int?
+  height          Int?
+  storageKey      String   @unique @map("storage_key")
+  isTransparent   Boolean  @default(false) @map("is_transparent")
+  originalAssetId String?  @map("original_asset_id") @db.Uuid
+  createdById     String?  @map("created_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([slot, createdAt])
+  @@map("brand_assets")
+}

@@ -1,0 +1,84 @@
+model Campaign {
+  id              String          @id @default(uuid()) @db.Uuid
+  customerId      String          @map("customer_id") @db.Uuid
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerName    String          @map("customer_name")
+  campaignName    String          @map("campaign_name")
+  channel         String
+  messageType     String          @map("message_type")
+  senderId        String?         @map("sender_id")
+  templateId      String?         @map("template_id")
+  templateName    String?         @map("template_name")
+  messageContent  String          @map("message_content")
+  mediaUrl        String?         @map("media_url")
+  totalRecipients Int             @map("total_recipients")
+  delivered       Int             @default(0)
+  failed          Int             @default(0)
+  pending         Int             @default(0)
+  cost            Decimal         @db.Decimal(12, 2)
+  status          CampaignStatus  @default(COMPLETED)
+  scheduledDate   DateTime?       @map("scheduled_date")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  @@index([customerId, createdAt])
+  @@index([channel])
+  @@index([status])
+  @@map("campaigns")
+}
+
+model BroadcastCampaign {
+  id                   String                @id @default(uuid()) @db.Uuid
+  customerId           String                @map("customer_id") @db.Uuid
+  customer             CustomerProfile       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerName         String?               @map("customer_name")
+  campaignName         String                @map("campaign_name")
+  description          String?
+  channels             SocialChannelType[]
+  selectedChannelIds   String[]              @map("selected_channel_ids")
+  audienceType         BroadcastAudienceType @default(ALL) @map("audience_type")
+  targetCount          Int                   @default(0) @map("target_count")
+  excludedCount        Int                   @default(0) @map("excluded_count")
+  audienceFilter       Json?                 @map("audience_filter")
+  selectedContactIds   String[]              @map("selected_contact_ids")
+  messageContent       String                @map("message_content")
+  fallbackValues       Json?                 @map("fallback_values")
+  attachments          Json?
+  deliveryType         BroadcastDeliveryType @default(NOW) @map("delivery_type")
+  scheduledTime        DateTime?             @map("scheduled_time")
+  sendingSpeed         BroadcastSendingSpeed @default(NORMAL) @map("sending_speed")
+  batchIntervalSeconds Int                   @default(5) @map("batch_interval_seconds")
+  batchSize            Int                   @default(50) @map("batch_size")
+  respect24hWindow     Boolean               @default(true) @map("respect_24h_window")
+  status               BroadcastStatus       @default(DRAFT)
+  sent                 Int                   @default(0)
+  delivered            Int                   @default(0)
+  read                 Int                   @default(0)
+  failed               Int                   @default(0)
+  queued               Int                   @default(0)
+  deliveryRate         Decimal               @default(0.00) @map("delivery_rate") @db.Decimal(5, 2)
+  startedDate          DateTime?             @map("started_date")
+  completedDate        DateTime?             @map("completed_date")
+  channelStats         Json?                 @map("channel_stats")
+  createdAt            DateTime              @default(now()) @map("created_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+
+  timeline BroadcastTimelineEvent[]
+
+  @@index([customerId, createdAt])
+  @@index([status, scheduledTime])
+  @@map("broadcast_campaigns")
+}
+
+model BroadcastTimelineEvent {
+  id          String            @id @default(uuid()) @db.Uuid
+  broadcastId String            @map("broadcast_id") @db.Uuid
+  broadcast   BroadcastCampaign @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  timestamp   DateTime          @default(now())
+  event       String
+  details     String
+  type        TimelineEventType @default(INFO)
+
+  @@index([broadcastId, timestamp])
+  @@map("broadcast_timeline_events")
+}

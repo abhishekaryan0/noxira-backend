@@ -1,0 +1,149 @@
+// ============================================================================
+// 11. WEBSITE LIVE CHAT WIDGETS
+// ============================================================================
+
+model WebsiteWidget {
+  id                 String          @id @default(uuid()) @db.Uuid
+  customerId         String          @map("customer_id") @db.Uuid
+  customer           CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name               String
+  publicKey          String          @unique @map("public_key")
+  identitySecretHash String?         @map("identity_secret_hash")
+  identitySecretEnc  String?         @map("identity_secret_enc")
+  status             WidgetStatus    @default(DRAFT)
+  domainRestricted   Boolean         @default(true) @map("domain_restricted")
+  draftConfig        Json            @map("draft_config")
+  publishedConfig    Json?           @map("published_config")
+  publishedVersion   Int             @default(0) @map("published_version")
+  policyPausedReason String?         @map("policy_paused_reason")
+  lastActivityAt     DateTime?       @map("last_activity_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+  deletedAt          DateTime?       @map("deleted_at")
+
+  domains       WebsiteWidgetDomain[]
+  versions      WebsiteWidgetVersion[]
+  visitors      WebsiteWidgetVisitor[]
+  sessions      WebsiteWidgetSession[]
+  events        WebsiteWidgetEvent[]
+  installations WebsiteWidgetInstallation[]
+  attachments   WebsiteWidgetAttachment[]
+  conversations Conversation[]
+
+  @@index([customerId, status])
+  @@index([deletedAt])
+  @@map("website_widgets")
+}
+
+model WebsiteWidgetDomain {
+  id                 String                         @id @default(uuid()) @db.Uuid
+  widgetId           String                         @map("widget_id") @db.Uuid
+  widget             WebsiteWidget                  @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  domain             String
+  verificationStatus WidgetDomainVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt          DateTime                       @default(now()) @map("created_at")
+
+  @@unique([widgetId, domain])
+  @@index([domain])
+  @@map("website_widget_domains")
+}
+
+model WebsiteWidgetVersion {
+  id          String        @id @default(uuid()) @db.Uuid
+  widgetId    String        @map("widget_id") @db.Uuid
+  widget      WebsiteWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  version     Int
+  config      Json
+  publishedAt DateTime      @default(now()) @map("published_at")
+  publishedBy String?       @map("published_by")
+
+  @@unique([widgetId, version])
+  @@map("website_widget_versions")
+}
+
+model WebsiteWidgetVisitor {
+  id               String        @id @default(uuid()) @db.Uuid
+  widgetId         String        @map("widget_id") @db.Uuid
+  widget           WebsiteWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  visitorTokenHash String        @map("visitor_token_hash")
+  externalUserId   String?       @map("external_user_id")
+  contactId        String?       @map("contact_id") @db.Uuid
+  name             String?
+  email            String?
+  phone            String?
+  customFields     Json?         @map("custom_fields")
+  lastPageUrl      String?       @map("last_page_url")
+  lastReferrerUrl  String?       @map("last_referrer_url")
+  userAgent        String?       @map("user_agent")
+  firstSeenAt      DateTime      @default(now()) @map("first_seen_at")
+  lastSeenAt       DateTime      @default(now()) @map("last_seen_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  sessions WebsiteWidgetSession[]
+  events   WebsiteWidgetEvent[]
+
+  @@unique([widgetId, visitorTokenHash])
+  @@index([widgetId, externalUserId])
+  @@index([contactId])
+  @@map("website_widget_visitors")
+}
+
+model WebsiteWidgetSession {
+  id               String               @id @default(uuid()) @db.Uuid
+  widgetId         String               @map("widget_id") @db.Uuid
+  widget           WebsiteWidget        @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  visitorId        String               @map("visitor_id") @db.Uuid
+  visitor          WebsiteWidgetVisitor @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  conversationId   String?              @map("conversation_id") @db.Uuid
+  sessionTokenHash String               @unique @map("session_token_hash")
+  expiresAt        DateTime             @map("expires_at")
+  lastActivityAt   DateTime             @default(now()) @map("last_activity_at")
+  createdAt        DateTime             @default(now()) @map("created_at")
+
+  @@index([widgetId, visitorId])
+  @@index([expiresAt])
+  @@map("website_widget_sessions")
+}
+
+model WebsiteWidgetEvent {
+  id         String                @id @default(uuid()) @db.Uuid
+  widgetId   String                @map("widget_id") @db.Uuid
+  widget     WebsiteWidget         @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  visitorId  String?               @map("visitor_id") @db.Uuid
+  visitor    WebsiteWidgetVisitor? @relation(fields: [visitorId], references: [id], onDelete: SetNull)
+  eventType  String                @map("event_type")
+  metadata   Json?
+  occurredAt DateTime              @default(now()) @map("occurred_at")
+
+  @@index([widgetId, occurredAt])
+  @@index([widgetId, eventType])
+  @@map("website_widget_events")
+}
+
+model WebsiteWidgetInstallation {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  widgetId           String                   @map("widget_id") @db.Uuid
+  widget             WebsiteWidget            @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  domain             String
+  installationStatus WidgetInstallationStatus @default(NOT_INSTALLED) @map("installation_status")
+  lastHeartbeatAt    DateTime?                @map("last_heartbeat_at")
+  firstDetectedAt    DateTime?                @map("first_detected_at")
+
+  @@unique([widgetId, domain])
+  @@map("website_widget_installations")
+}
+
+model WebsiteWidgetAttachment {
+  id             String        @id @default(uuid()) @db.Uuid
+  widgetId       String        @map("widget_id") @db.Uuid
+  widget         WebsiteWidget @relation(fields: [widgetId], references: [id], onDelete: Cascade)
+  conversationId String?       @map("conversation_id") @db.Uuid
+  fileName       String        @map("file_name")
+  mimeType       String        @map("mime_type")
+  sizeBytes      Int           @map("size_bytes")
+  storageKey     String        @map("storage_key")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  @@index([widgetId, conversationId])
+  @@map("website_widget_attachments")
+}

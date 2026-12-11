@@ -1,0 +1,44 @@
+// ============================================================================
+// 4. CONTACTS & AUDIENCE GROUPS
+// ============================================================================
+
+model ContactGroup {
+  id          String          @id @default(uuid()) @db.Uuid
+  customerId  String          @map("customer_id") @db.Uuid
+  customer    CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  contacts Contact[]
+
+  @@unique([customerId, name])
+  @@index([customerId])
+  @@map("contact_groups")
+}
+
+model Contact {
+  id              String          @id @default(uuid()) @db.Uuid
+  customerId      String          @map("customer_id") @db.Uuid
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  groupId         String?         @map("group_id") @db.Uuid
+  group           ContactGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupName       String          @default("Regular Customers") @map("group_name")
+  name            String
+  mobile          String
+  email           String?
+  tags            String[]
+  smsConsent      Boolean         @default(true) @map("sms_consent")
+  whatsappConsent Boolean         @default(true) @map("whatsapp_consent")
+  isDnd           Boolean         @default(false) @map("is_dnd")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+  deletedAt       DateTime?       @map("deleted_at")
+
+  @@unique([customerId, mobile])
+  @@index([customerId, mobile])
+  @@index([groupId])
+  @@index([isDnd])
+  @@map("contacts")
+}

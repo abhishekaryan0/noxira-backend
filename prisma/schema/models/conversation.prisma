@@ -1,0 +1,76 @@
+// ============================================================================
+// 5. UNIFIED INBOX & SAVED REPLIES
+// ============================================================================
+
+model Conversation {
+  id                 String             @id @default(uuid()) @db.Uuid
+  customerId         String             @map("customer_id") @db.Uuid
+  customer           CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  channelId          String             @map("channel_id") @db.Uuid
+  channel            ConnectedChannel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  channelType        SocialChannelType  @map("channel_type")
+  customerName       String             @map("customer_name")
+  customerAvatar     String?            @map("customer_avatar")
+  customerIdentifier String             @map("customer_identifier")
+  customerEmail      String?            @map("customer_email")
+  customerCity       String?            @map("customer_city")
+  status             ConversationStatus @default(OPEN)
+  priority           PriorityLevel      @default(MEDIUM)
+  assignedToId       String?            @map("assigned_to_id") @db.Uuid
+  assignedTo         TeamMember?        @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedToName     String?            @map("assigned_to_name")
+  assignedTeamId     String?            @map("assigned_team_id") @db.Uuid
+  assignedTeam       Team?              @relation(fields: [assignedTeamId], references: [id], onDelete: SetNull)
+  assignedTeamName   String?            @map("assigned_team_name")
+  websiteWidgetId    String?            @map("website_widget_id") @db.Uuid
+  websiteWidget      WebsiteWidget?     @relation(fields: [websiteWidgetId], references: [id], onDelete: SetNull)
+  metadata           Json?
+  tags               String[]
+  lastMessage        String             @default("") @map("last_message")
+  lastMessageTime    DateTime           @default(now()) @map("last_message_time")
+  lastMessageSender  MessageSenderType  @default(CUSTOMER) @map("last_message_sender")
+  unreadCount        Int                @default(0) @map("unread_count")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  messages          ChatMessage[]
+  internalNotes     ConversationInternalNote[]
+  assignmentHistory ConversationAssignmentHistory[]
+
+  @@index([customerId, status, lastMessageTime])
+  @@index([channelId])
+  @@index([assignedToId])
+  @@index([assignedTeamId])
+  @@index([websiteWidgetId])
+  @@map("conversations")
+}
+
+model ConversationInternalNote {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author         String
+  content        String
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@map("conversation_internal_notes")
+}
+
+model ConversationAssignmentHistory {
+  id                   String       @id @default(uuid()) @db.Uuid
+  customerId           String       @map("customer_id") @db.Uuid
+  conversationId       String       @map("conversation_id") @db.Uuid
+  conversation         Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  previousAssigneeId   String?      @map("previous_assignee_id") @db.Uuid
+  previousAssigneeName String?      @map("previous_assignee_name")
+  newAssigneeId        String?      @map("new_assignee_id") @db.Uuid
+  newAssigneeName      String?      @map("new_assignee_name")
+  assignedById         String?      @map("assigned_by_id") @db.Uuid
+  assignedByName       String?      @map("assigned_by_name")
+  reason               String?
+  createdAt            DateTime     @default(now()) @map("created_at")
+
+  @@index([customerId, conversationId, createdAt])
+  @@map("conversation_assignment_history")
+}

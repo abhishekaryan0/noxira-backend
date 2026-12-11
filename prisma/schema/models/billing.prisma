@@ -1,0 +1,194 @@
+model Invoice {
+  id                   String          @id @default(uuid()) @db.Uuid
+  invoiceNumber        String          @unique @map("invoice_number")
+  customerId           String          @map("customer_id") @db.Uuid
+  customer             CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoiceType          InvoiceType     @default(WALLET_RECHARGE) @map("invoice_type")
+  subscriptionId       String?         @map("subscription_id") @db.Uuid
+  subscription         Subscription?   @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  businessName         String          @map("business_name")
+  ownerName            String          @map("owner_name")
+  gstin                String
+  billingAddress       String          @map("billing_address")
+  placeOfSupply        String?         @map("place_of_supply")
+  currency             String          @default("INR")
+  subtotal             Decimal?        @db.Decimal(12, 2)
+  discountAmount       Decimal         @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  amount               Decimal         @db.Decimal(12, 2)
+  gst                  Decimal         @db.Decimal(12, 2)
+  taxRate              Decimal?        @map("tax_rate") @db.Decimal(5, 2)
+  taxBreakdown         Json?           @map("tax_breakdown")
+  totalAmount          Decimal         @map("total_amount") @db.Decimal(12, 2)
+  paymentStatus        String          @default("paid") @map("payment_status")
+  description          String
+  transactionReference String          @map("transaction_reference")
+  billingPeriodStart   DateTime?       @map("billing_period_start")
+  billingPeriodEnd     DateTime?       @map("billing_period_end")
+  dueDate              DateTime?       @map("due_date")
+  paidAt               DateTime?       @map("paid_at")
+  isFinalized          Boolean         @default(true) @map("is_finalized")
+  createdAt            DateTime        @default(now()) @map("created_at")
+
+  lineItems   InvoiceLineItem[]
+  payments    Payment[]
+  adjustments BillingAdjustment[]
+
+  @@index([customerId, createdAt])
+  @@index([subscriptionId])
+  @@index([invoiceNumber])
+  @@map("invoices")
+}
+
+model PricingConfig {
+  id           String   @id @default(uuid()) @db.Uuid
+  channel      String
+  type         String   @unique
+  supplierCost Decimal  @map("supplier_cost") @db.Decimal(6, 4)
+  sellingPrice Decimal  @map("selling_price") @db.Decimal(6, 4)
+  grossMargin  Decimal  @map("gross_margin") @db.Decimal(6, 4)
+  description  String?
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("pricing_configs")
+}
+
+model InvoiceLineItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  invoiceId    String  @map("invoice_id") @db.Uuid
+  invoice      Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description  String
+  itemType     String  @map("item_type")
+  quantity     Decimal @default(1) @db.Decimal(12, 2)
+  unitPrice    Decimal @map("unit_price") @db.Decimal(12, 2)
+  discount     Decimal @default(0) @db.Decimal(12, 2)
+  taxableValue Decimal @map("taxable_value") @db.Decimal(12, 2)
+  taxRate      Decimal @default(18.00) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount    Decimal @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount  Decimal @map("total_amount") @db.Decimal(12, 2)
+  metadata     Json?
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+model Payment {
+  id               String          @id @default(uuid()) @db.Uuid
+  customerId       String          @map("customer_id") @db.Uuid
+  customer         CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscriptionId   String?         @map("subscription_id") @db.Uuid
+  subscription     Subscription?   @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  invoiceId        String?         @map("invoice_id") @db.Uuid
+  invoice          Invoice?        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  gatewayProvider  String          @map("gateway_provider")
+  gatewayOrderId   String?         @map("gateway_order_id")
+  gatewayPaymentId String?         @unique @map("gateway_payment_id")
+  amount           Decimal         @db.Decimal(12, 2)
+  currency         String          @default("INR")
+  status           PaymentStatus   @default(PENDING)
+  paymentMethod    String?         @map("payment_method")
+  idempotencyKey   String?         @unique @map("idempotency_key")
+  failureReason    String?         @map("failure_reason")
+  refundedAmount   Decimal         @default(0.00) @map("refunded_amount") @db.Decimal(12, 2)
+  metadata         Json?
+  paidAt           DateTime?       @map("paid_at")
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+
+  @@index([customerId, createdAt])
+  @@index([gatewayOrderId])
+  @@index([status])
+  @@map("payments")
+}
+
+model PaymentMethod {
+  id              String          @id @default(uuid()) @db.Uuid
+  customerId      String          @map("customer_id") @db.Uuid
+  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  gatewayProvider String          @map("gateway_provider")
+  gatewayMethodId String          @map("gateway_method_id")
+  methodType      String          @map("method_type")
+  brand           String?
+  last4           String?
+  expiryMonth     Int?            @map("expiry_month")
+  expiryYear      Int?            @map("expiry_year")
+  isDefault       Boolean         @default(false) @map("is_default")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  @@unique([customerId, gatewayProvider, gatewayMethodId])
+  @@index([customerId])
+  @@map("payment_methods")
+}
+
+model PaymentWebhookEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  provider       String
+  eventId        String    @unique @map("event_id")
+  eventType      String    @map("event_type")
+  signatureValid Boolean   @default(false) @map("signature_valid")
+  payload        Json
+  status         String    @default("RECEIVED")
+  retryCount     Int       @default(0) @map("retry_count")
+  error          String?
+  processedAt    DateTime? @map("processed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([provider, status, createdAt])
+  @@map("payment_webhook_events")
+}
+
+model BillingAdjustment {
+  id         String          @id @default(uuid()) @db.Uuid
+  customerId String          @map("customer_id") @db.Uuid
+  customer   CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoiceId  String?         @map("invoice_id") @db.Uuid
+  invoice    Invoice?        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  type       AdjustmentType
+  amount     Decimal         @db.Decimal(12, 2)
+  reason     String
+  actorId    String?         @map("actor_id") @db.Uuid
+  metadata   Json?
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@map("billing_adjustments")
+}
+
+model TaxConfiguration {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  countryCode String   @default("IN") @map("country_code")
+  stateCode   String?  @map("state_code")
+  taxType     String   @default("GST") @map("tax_type")
+  rate        Decimal  @db.Decimal(5, 2)
+  isInclusive Boolean  @default(false) @map("is_inclusive")
+  appliesTo   String   @default("ALL") @map("applies_to")
+  isDefault   Boolean  @default(false) @map("is_default")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([countryCode, isActive])
+  @@map("tax_configurations")
+}
+
+model BillingAddress {
+  id           String          @id @default(uuid()) @db.Uuid
+  customerId   String          @unique @map("customer_id") @db.Uuid
+  customer     CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  legalName    String          @map("legal_name")
+  gstin        String?
+  addressLine1 String          @map("address_line1")
+  addressLine2 String?         @map("address_line2")
+  city         String
+  state        String
+  stateCode    String?         @map("state_code")
+  postalCode   String          @map("postal_code")
+  country      String          @default("IN")
+  email        String?
+  phone        String?
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  @@map("billing_addresses")
+}

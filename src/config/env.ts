@@ -27,6 +27,8 @@ const envSchema = z.object({
   TELEGRAM_SESSION_ENCRYPTION_KEY: z.string().optional().default(""),
   TELEGRAM_BOT_ENCRYPTION_KEY: z.string().optional().default(""),
   PUBLIC_API_URL: z.string().optional().default(""),
+  META_WHATSAPP_VERIFY_TOKEN: z.string().optional().default(""),
+  META_APP_SECRET: z.string().optional().default(""),
 });
 
 const parsed = envSchema.safeParse(process.env);

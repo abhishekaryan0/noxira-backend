@@ -20,6 +20,7 @@ import telegramBotRoutes, { adminTelegramBotsRouter } from "./modules/telegram-b
 import { handleTelegramBotWebhook } from "./modules/telegram-bot/telegram-bot.webhook.js";
 import inboxRoutes from "./routes/inbox.routes.js";
 import { inboxController } from "./controllers/inbox.controller.js";
+import { metaWhatsappWebhookController } from "./controllers/meta-whatsapp-webhook.controller.js";
 import campaignsRoutes from "./routes/campaigns.routes.js";
 import billingRoutes from "./routes/billing.routes.js";
 import switchingRoutes from "./routes/switching.routes.js";
@@ -62,6 +63,8 @@ export function createApp() {
       limit: "6mb",
       verify: (req: any, _res, buf) => {
         if (
+          req.originalUrl?.startsWith("/webhooks/meta/whatsapp") ||
+          req.originalUrl?.startsWith("/api/v1/webhooks/meta/whatsapp") ||
           req.originalUrl?.startsWith("/api/v1/webhooks/payments") ||
           req.originalUrl?.startsWith("/api/v1/payments/webhook") ||
           req.originalUrl?.startsWith("/api/payments/webhook")
@@ -117,6 +120,10 @@ export function createApp() {
   app.use("/api/v1/channels/telegram", telegramRoutes);
   app.use("/api/v1/channels", channelsRoutes);
   app.use("/api/v1/admin/channels/telegram-bots", adminTelegramBotsRouter);
+  app.get("/webhooks/meta/whatsapp", metaWhatsappWebhookController.verify);
+  app.post("/webhooks/meta/whatsapp", metaWhatsappWebhookController.receive);
+  app.get("/api/v1/webhooks/meta/whatsapp", metaWhatsappWebhookController.verify);
+  app.post("/api/v1/webhooks/meta/whatsapp", metaWhatsappWebhookController.receive);
   app.post("/api/v1/webhooks/social/:provider", inboxController.handleSocialWebhook);
   app.use("/api/v1", inboxRoutes);
   app.use("/api/v1/campaigns", campaignsRoutes);
