@@ -246,6 +246,7 @@ export const inboxService = {
       prisma.chatMessage.count({ where: { conversationId } }),
       prisma.chatMessage.findMany({
         where: { conversationId },
+        include: { emailMetadata: true },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         skip,
         take: limit,
@@ -311,6 +312,16 @@ export const inboxService = {
       clientMessageId?: string;
       isInternalNote?: boolean;
       attachments?: unknown;
+      emailOptions?: {
+        to?: string[];
+        cc?: string[];
+        bcc?: string[];
+        subject?: string;
+        htmlBody?: string;
+        inReplyTo?: string;
+        references?: string;
+        fromChannelId?: string;
+      };
     },
     scope?: string | InboxAccessScope,
   ) {
@@ -360,6 +371,96 @@ export const inboxService = {
 
     if (data.isInternalNote) {
       return created;
+    }
+
+    if (conv.channelType === "EMAIL") {
+      try {
+        const { emailMailboxService } = await import("../modules/email/email-mailbox.service.js");
+        const targetChannelId = data.emailOptions?.fromChannelId || conv.channelId;
+        const latestMeta = await prisma.emailMessageMetadata.findFirst({
+          where: { conversationId },
+          orderBy: { createdAt: "desc" },
+        });
+        const convMeta = (conv.metadata || {}) as { subject?: string; providerThreadId?: string };
+        const baseSubject = data.emailOptions?.subject?.trim() || latestMeta?.subject || convMeta.subject || "Customer Inquiry";
+        const replySubject = /^re:/i.test(baseSubject) ? baseSubject : `Re: ${baseSubject}`;
+        const toList =
+          data.emailOptions?.to && data.emailOptions.to.length > 0
+            ? data.emailOptions.to
+            : [conv.customerEmail || conv.customerIdentifier];
+        const inReplyTo = data.emailOptions?.inReplyTo || latestMeta?.rfcMessageId || undefined;
+        const references =
+          data.emailOptions?.references ||
+          [latestMeta?.referencesHeader, latestMeta?.rfcMessageId].filter(Boolean).join(" ") ||
+          undefined;
+
+        const sentEmail = await emailMailboxService.sendMailboxEmail(conv.customerId, targetChannelId, {
+          to: toList,
+          cc: data.emailOptions?.cc,
+          bcc: data.emailOptions?.bcc,
+          subject: replySubject,
+          html: data.emailOptions?.htmlBody || `<p>${data.content.replace(/\n/g, "<br/>")}</p>`,
+          text: data.content,
+          inReplyTo,
+          references,
+          threadId: latestMeta?.providerThreadId?.replace(/^gmail_thread:/, "") || undefined,
+        });
+
+        const mailbox = await prisma.emailMailboxState.findUnique({
+          where: { channelId: targetChannelId },
+          select: { emailAddress: true, displayName: true },
+        });
+
+        const sentMsg = await prisma.$transaction(async (tx) => {
+          const updated = await tx.chatMessage.update({
+            where: { id: created.id },
+            data: {
+              status: "SENT",
+              providerMessageId: sentEmail.providerMessageId,
+            },
+          });
+          await tx.emailMessageMetadata.create({
+            data: {
+              chatMessageId: updated.id,
+              customerId: conv.customerId,
+              conversationId,
+              channelId: targetChannelId,
+              direction: "OUTBOUND",
+              fromAddress: mailbox?.emailAddress || conv.customerIdentifier,
+              fromName: mailbox?.displayName || data.senderName,
+              toAddresses: toList,
+              ccAddresses: data.emailOptions?.cc || [],
+              bccAddresses: data.emailOptions?.bcc || [],
+              subject: replySubject,
+              htmlBody: sentEmail.htmlBody,
+              textBody: sentEmail.textBody,
+              rfcMessageId: sentEmail.rfcMessageId,
+              inReplyTo: inReplyTo || null,
+              referencesHeader: references || null,
+              providerThreadId: latestMeta?.providerThreadId || null,
+              providerMessageId: sentEmail.providerMessageId,
+            },
+          });
+          return updated;
+        });
+
+        const fullMsg = await prisma.chatMessage.findUnique({
+          where: { id: sentMsg.id },
+          include: { emailMetadata: true },
+        });
+        realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: fullMsg || sentMsg });
+        return fullMsg || sentMsg;
+      } catch (err: any) {
+        const failed = await prisma.chatMessage.update({
+          where: { id: created.id },
+          data: {
+            status: "FAILED",
+            errorReason: String(err?.message || "Email send failed").slice(0, 300),
+          },
+        });
+        realtimeBus.emitInboxEvent(conv.customerId, "message", { conversationId, message: failed });
+        return failed;
+      }
     }
 
     if (conv.channelType === "WEBSITE_CHAT") {

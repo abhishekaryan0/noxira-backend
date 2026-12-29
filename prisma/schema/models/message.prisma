@@ -1,23 +1,24 @@
 model ChatMessage {
-  id                String             @id @default(uuid()) @db.Uuid
-  customerId        String?            @map("customer_id") @db.Uuid
-  conversationId    String             @map("conversation_id") @db.Uuid
-  conversation      Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  channelId         String?            @map("channel_id") @db.Uuid
-  senderUserId      String?            @map("sender_user_id") @db.Uuid
-  providerMessageId String?            @unique @map("provider_message_id")
-  clientMessageId   String?            @map("client_message_id")
+  id                String                @id @default(uuid()) @db.Uuid
+  customerId        String?               @map("customer_id") @db.Uuid
+  conversationId    String                @map("conversation_id") @db.Uuid
+  conversation      Conversation          @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  channelId         String?               @map("channel_id") @db.Uuid
+  senderUserId      String?               @map("sender_user_id") @db.Uuid
+  providerMessageId String?               @unique @map("provider_message_id")
+  clientMessageId   String?               @map("client_message_id")
   sender            MessageSenderType
-  senderName        String             @map("sender_name")
-  senderAvatar      String?            @map("sender_avatar")
+  senderName        String                @map("sender_name")
+  senderAvatar      String?               @map("sender_avatar")
   content           String
-  status            ChatDeliveryStatus @default(SENDING)
-  errorReason       String?            @map("error_reason")
-  channelType       SocialChannelType  @map("channel_type")
-  isInternalNote    Boolean            @default(false) @map("is_internal_note")
+  status            ChatDeliveryStatus    @default(SENDING)
+  errorReason       String?               @map("error_reason")
+  channelType       SocialChannelType     @map("channel_type")
+  isInternalNote    Boolean               @default(false) @map("is_internal_note")
   attachments       Json?
-  createdAt         DateTime           @default(now()) @map("created_at")
-  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at")
+  emailMetadata     EmailMessageMetadata?
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @default(now()) @updatedAt @map("updated_at")
 
   @@unique([conversationId, clientMessageId])
   @@index([customerId, createdAt])

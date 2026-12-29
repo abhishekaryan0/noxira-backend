@@ -45,6 +45,7 @@ model ConnectedChannel {
 
   conversations Conversation[]
   teamAccess    ChannelTeamAccess[]
+  emailMailbox  EmailMailboxState?
 
   @@index([customerId, channelType])
   @@index([channelType, identifier])

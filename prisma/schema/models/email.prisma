@@ -1,0 +1,274 @@
+// ============================================================================
+// EMAIL CHANNEL, MAILBOX SYNC, CAMPAIGN DELIVERY, DOMAINS & SUPPRESSION
+// ============================================================================
+
+model EmailMailboxState {
+  id                   String               @id @default(uuid()) @db.Uuid
+  channelId            String               @unique @map("channel_id") @db.Uuid
+  channel              ConnectedChannel     @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  customerId           String               @map("customer_id") @db.Uuid
+  provider             EmailMailboxProvider
+  emailAddress         String               @map("email_address")
+  displayName          String?              @map("display_name")
+  tokenExpiresAt       DateTime?            @map("token_expires_at")
+  scopes               String[]
+  historyId            String?              @map("history_id")
+  deltaLink            String?              @map("delta_link")
+  imapHost             String?              @map("imap_host")
+  imapPort             Int?                 @map("imap_port")
+  imapEncryption       String?              @map("imap_encryption")
+  smtpHost             String?              @map("smtp_host")
+  smtpPort             Int?                 @map("smtp_port")
+  smtpEncryption       String?              @map("smtp_encryption")
+  imapLastUid          BigInt?              @map("imap_last_uid")
+  syncFolder           String               @default("INBOX") @map("sync_folder")
+  sendEnabled          Boolean              @default(true) @map("send_enabled")
+  receiveEnabled       Boolean              @default(true) @map("receive_enabled")
+  signatureHtml        String?              @map("signature_html")
+  watchExpiration      DateTime?            @map("watch_expiration")
+  lastSyncAttemptAt    DateTime?            @map("last_sync_attempt_at")
+  lastSuccessfulSyncAt DateTime?            @map("last_successful_sync_at")
+  lastSyncError        String?              @map("last_sync_error")
+  createdAt            DateTime             @default(now()) @map("created_at")
+  updatedAt            DateTime             @updatedAt @map("updated_at")
+
+  @@index([customerId, emailAddress])
+  @@index([provider, receiveEnabled])
+  @@map("email_mailbox_states")
+}
+
+model EmailMessageMetadata {
+  id                String      @id @default(uuid()) @db.Uuid
+  chatMessageId     String      @unique @map("chat_message_id") @db.Uuid
+  chatMessage       ChatMessage @relation(fields: [chatMessageId], references: [id], onDelete: Cascade)
+  customerId        String      @map("customer_id") @db.Uuid
+  conversationId    String      @map("conversation_id") @db.Uuid
+  channelId         String      @map("channel_id") @db.Uuid
+  direction         String      @default("INBOUND")
+  fromAddress       String      @map("from_address")
+  fromName          String?     @map("from_name")
+  toAddresses       String[]    @map("to_addresses")
+  ccAddresses       String[]    @map("cc_addresses")
+  bccAddresses      String[]    @map("bcc_addresses")
+  replyToAddress    String?     @map("reply_to_address")
+  subject           String
+  htmlBody          String?     @map("html_body")
+  textBody          String?     @map("text_body")
+  rfcMessageId      String?     @map("rfc_message_id")
+  inReplyTo         String?     @map("in_reply_to")
+  referencesHeader  String?     @map("references_header")
+  providerThreadId  String?     @map("provider_thread_id")
+  providerMessageId String?     @map("provider_message_id")
+  folder            String?
+  createdAt         DateTime    @default(now()) @map("created_at")
+
+  @@index([customerId, conversationId])
+  @@index([channelId, providerThreadId])
+  @@index([rfcMessageId])
+  @@index([providerMessageId])
+  @@map("email_message_metadata")
+}
+
+model EmailProviderConfig {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  provider           EmailSendingProviderType
+  name               String
+  isEnabled          Boolean                  @default(false) @map("is_enabled")
+  isDefault          Boolean                  @default(false) @map("is_default")
+  priority           Int                      @default(100)
+  encryptedConfig    String                   @map("encrypted_config")
+  fromDomainDefault  String?                  @map("from_domain_default")
+  dailyLimit         Int?                     @map("daily_limit")
+  rateLimitPerSecond Int                      @default(10) @map("rate_limit_per_second")
+  healthStatus       WebhookHealthStatus      @default(HEALTHY) @map("health_status")
+  lastCheckedAt      DateTime?                @map("last_checked_at")
+  lastError          String?                  @map("last_error")
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+
+  senderDomains EmailSenderDomain[]
+
+  @@index([isEnabled, priority])
+  @@map("email_provider_configs")
+}
+
+model EmailSenderDomain {
+  id                String               @id @default(uuid()) @db.Uuid
+  customerId        String               @map("customer_id") @db.Uuid
+  customer          CustomerProfile      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  providerConfigId  String?              @map("provider_config_id") @db.Uuid
+  providerConfig    EmailProviderConfig? @relation(fields: [providerConfigId], references: [id], onDelete: SetNull)
+  domain            String
+  providerDomainId  String?              @map("provider_domain_id")
+  status            EmailDomainStatus    @default(PENDING)
+  spfRecord         Json?                @map("spf_record")
+  dkimRecords       Json?                @map("dkim_records")
+  dmarcRecord       Json?                @map("dmarc_record")
+  returnPathRecord  Json?                @map("return_path_record")
+  verificationToken String?              @map("verification_token")
+  isDefault         Boolean              @default(false) @map("is_default")
+  lastVerifiedAt    DateTime?            @map("last_verified_at")
+  lastError         String?              @map("last_error")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+
+  @@unique([customerId, domain])
+  @@index([customerId, status])
+  @@map("email_sender_domains")
+}
+
+model EmailTemplate {
+  id          String           @id @default(uuid()) @db.Uuid
+  customerId  String?          @map("customer_id") @db.Uuid
+  customer    CustomerProfile? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name        String
+  category    String           @default("Marketing")
+  subject     String
+  preheader   String?
+  htmlContent String           @map("html_content")
+  textContent String?          @map("text_content")
+  blocksJson  Json?            @map("blocks_json")
+  lastUsedAt  DateTime?        @map("last_used_at")
+  isSystem    Boolean          @default(false) @map("is_system")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  @@index([customerId, category])
+  @@map("email_templates")
+}
+
+model EmailSuppression {
+  id         String                 @id @default(uuid()) @db.Uuid
+  customerId String                 @map("customer_id") @db.Uuid
+  customer   CustomerProfile        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  email      String
+  reason     EmailSuppressionReason
+  source     String?
+  details    String?
+  createdAt  DateTime               @default(now()) @map("created_at")
+
+  @@unique([customerId, email])
+  @@index([customerId, reason])
+  @@map("email_suppressions")
+}
+
+model EmailCampaignRecipient {
+  id                String            @id @default(uuid()) @db.Uuid
+  broadcastId       String            @map("broadcast_id") @db.Uuid
+  broadcast         BroadcastCampaign @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  customerId        String            @map("customer_id") @db.Uuid
+  customer          CustomerProfile   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  contactId         String?           @map("contact_id") @db.Uuid
+  email             String
+  name              String?
+  status            String            @default("QUEUED")
+  providerMessageId String?           @map("provider_message_id")
+  errorMessage      String?           @map("error_message")
+  sentAt            DateTime?         @map("sent_at")
+  deliveredAt       DateTime?         @map("delivered_at")
+  openedAt          DateTime?         @map("opened_at")
+  clickedAt         DateTime?         @map("clicked_at")
+  bouncedAt         DateTime?         @map("bounced_at")
+  unsubscribedAt    DateTime?         @map("unsubscribed_at")
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  @@unique([broadcastId, email])
+  @@index([customerId, broadcastId, status])
+  @@index([providerMessageId])
+  @@map("email_campaign_recipients")
+}
+
+model EmailDeliveryEvent {
+  id                String                 @id @default(uuid()) @db.Uuid
+  customerId        String?                @map("customer_id") @db.Uuid
+  customer          CustomerProfile?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  broadcastId       String?                @map("broadcast_id") @db.Uuid
+  provider          String
+  providerEventId   String                 @unique @map("provider_event_id")
+  eventType         EmailDeliveryEventType @map("event_type")
+  recipientEmail    String                 @map("recipient_email")
+  providerMessageId String?                @map("provider_message_id")
+  payload           Json?
+  occurredAt        DateTime               @default(now()) @map("occurred_at")
+  createdAt         DateTime               @default(now()) @map("created_at")
+
+  @@index([customerId, eventType, occurredAt])
+  @@index([broadcastId, eventType])
+  @@index([providerMessageId])
+  @@map("email_delivery_events")
+}
+
+model EmailBrandConfig {
+  id               String   @id @default(uuid()) @db.Uuid
+  customerId       String   @unique @map("customer_id") @db.Uuid
+  businessName     String?  @map("business_name")
+  logoUrl          String?  @map("logo_url")
+  primaryColor     String   @default("#2563EB") @map("primary_color")
+  accentColor      String   @default("#0D9488") @map("accent_color")
+  defaultFromName  String?  @map("default_from_name")
+  defaultFromEmail String?  @map("default_from_email")
+  defaultReplyTo   String?  @map("default_reply_to")
+  footerText       String?  @map("footer_text")
+  websiteUrl       String?  @map("website_url")
+  socialLinks      Json?    @map("social_links")
+  trackOpens       Boolean  @default(true) @map("track_opens")
+  trackClicks      Boolean  @default(true) @map("track_clicks")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@map("email_brand_configs")
+}
+
+model EmailSegment {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  name        String
+  description String?
+  rulesJson   Json     @map("rules_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([customerId, name])
+  @@index([customerId])
+  @@map("email_segments")
+}
+
+model EmailSendJob {
+  id          String    @id @default(uuid()) @db.Uuid
+  customerId  String    @map("customer_id") @db.Uuid
+  broadcastId String    @unique @map("broadcast_id") @db.Uuid
+  fromEmail   String    @map("from_email")
+  providerId  String?   @map("provider_id") @db.Uuid
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3) @map("max_attempts")
+  nextRunAt   DateTime  @default(now()) @map("next_run_at")
+  lockedAt    DateTime? @map("locked_at")
+  completedAt DateTime? @map("completed_at")
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, nextRunAt])
+  @@index([customerId, status])
+  @@map("email_send_jobs")
+}
+
+model TransactionalEmailLog {
+  id                String   @id @default(uuid()) @db.Uuid
+  customerId        String?  @map("customer_id") @db.Uuid
+  templateKey       String   @map("template_key")
+  toEmail           String   @map("to_email")
+  subject           String
+  provider          String?
+  providerMessageId String?  @map("provider_message_id")
+  status            String   @default("SENT")
+  errorMessage      String?  @map("error_message")
+  idempotencyKey    String?  @unique @map("idempotency_key")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@index([templateKey, createdAt])
+  @@map("transactional_email_logs")
+}

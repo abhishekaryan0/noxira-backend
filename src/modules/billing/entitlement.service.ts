@@ -63,6 +63,8 @@ const ENTITLEMENT_DISPLAY_LABELS: Record<string, string> = {
   "channels.telegram.bot": "Telegram Bots",
   "channels.telegram.personal": "Telegram Personal Accounts",
   "channels.website_widget": "Website Live Chat",
+  "channels.email": "Email",
+  "email.campaigns.enabled": "Email Campaigns",
   "audit_logs.advanced": "Advanced Audit Logs",
   "support.priority": "Priority Support",
   "seats.max": "Team Members",
@@ -72,6 +74,8 @@ const ENTITLEMENT_DISPLAY_LABELS: Record<string, string> = {
   "channels.telegram.max": "Telegram Channels",
   "channels.telegram.bot.max": "Telegram Bots",
   "channels.telegram.personal.max": "Telegram Personal Accounts",
+  "channels.email.max": "Connected Email Mailboxes",
+  "email.sends.monthly": "Monthly Email Sends",
   "widgets.max": "Website Live Chat Widgets",
   "contacts.max": "Contacts Allowance",
   "broadcasts.monthly": "Monthly Broadcast Campaigns",
@@ -406,6 +410,14 @@ export const entitlementService = {
             customerId: workspaceId,
             channelType: "TELEGRAM",
             connectionType: "PERSONAL",
+            status: { not: "DISCONNECTED" },
+          },
+        });
+      case "channels.email.max":
+        return prisma.connectedChannel.count({
+          where: {
+            customerId: workspaceId,
+            channelType: "EMAIL",
             status: { not: "DISCONNECTED" },
           },
         });

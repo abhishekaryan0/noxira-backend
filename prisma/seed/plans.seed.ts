@@ -51,6 +51,8 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot", enabled: true },
       { key: "channels.telegram.personal", enabled: true },
       { key: "channels.website_widget", enabled: true },
+      { key: "channels.email", enabled: false },
+      { key: "email.campaigns.enabled", enabled: false },
       { key: "api.access", enabled: false },
       { key: "ai.assistant", enabled: false },
       { key: "ai.advanced", enabled: false },
@@ -66,9 +68,11 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot.max", value: 1 },
       { key: "channels.telegram.personal.max", value: 1 },
       { key: "widgets.max", value: 1 },
+      { key: "channels.email.max", value: 0 },
       { key: "contacts.max", value: 500 },
       { key: "broadcasts.monthly", value: 5, resetPeriod: "MONTHLY" },
       { key: "broadcast_recipients.monthly", value: 500, resetPeriod: "MONTHLY" },
+      { key: "email.sends.monthly", value: 0, resetPeriod: "MONTHLY" },
       { key: "automation.active.max", value: 2 },
       { key: "automation.executions.monthly", value: 500, resetPeriod: "MONTHLY" },
       { key: "ai.credits.monthly", value: 0, resetPeriod: "MONTHLY" },
@@ -107,6 +111,8 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot", enabled: true },
       { key: "channels.telegram.personal", enabled: true },
       { key: "channels.website_widget", enabled: true },
+      { key: "channels.email", enabled: true },
+      { key: "email.campaigns.enabled", enabled: false },
       { key: "api.access", enabled: false },
       { key: "ai.assistant", enabled: true },
       { key: "ai.advanced", enabled: false },
@@ -122,9 +128,11 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot.max", value: 2 },
       { key: "channels.telegram.personal.max", value: 2 },
       { key: "widgets.max", value: 2 },
+      { key: "channels.email.max", value: 1 },
       { key: "contacts.max", value: 2500 },
       { key: "broadcasts.monthly", value: 20, resetPeriod: "MONTHLY" },
       { key: "broadcast_recipients.monthly", value: 2500, resetPeriod: "MONTHLY" },
+      { key: "email.sends.monthly", value: 0, resetPeriod: "MONTHLY" },
       { key: "automation.active.max", value: 5 },
       { key: "automation.executions.monthly", value: 2500, resetPeriod: "MONTHLY" },
       { key: "ai.credits.monthly", value: 500, resetPeriod: "MONTHLY" },
@@ -163,6 +171,8 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot", enabled: true },
       { key: "channels.telegram.personal", enabled: true },
       { key: "channels.website_widget", enabled: true },
+      { key: "channels.email", enabled: true },
+      { key: "email.campaigns.enabled", enabled: true },
       { key: "api.access", enabled: true },
       { key: "ai.assistant", enabled: true },
       { key: "ai.advanced", enabled: true },
@@ -178,9 +188,11 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot.max", value: 5 },
       { key: "channels.telegram.personal.max", value: 3 },
       { key: "widgets.max", value: 5 },
+      { key: "channels.email.max", value: 3 },
       { key: "contacts.max", value: 10000 },
       { key: "broadcasts.monthly", value: 50, resetPeriod: "MONTHLY" },
       { key: "broadcast_recipients.monthly", value: 10000, resetPeriod: "MONTHLY" },
+      { key: "email.sends.monthly", value: 5000, resetPeriod: "MONTHLY" },
       { key: "automation.active.max", value: 20 },
       { key: "automation.executions.monthly", value: 10000, resetPeriod: "MONTHLY" },
       { key: "ai.credits.monthly", value: 2500, resetPeriod: "MONTHLY" },
@@ -219,6 +231,8 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot", enabled: true },
       { key: "channels.telegram.personal", enabled: true },
       { key: "channels.website_widget", enabled: true },
+      { key: "channels.email", enabled: true },
+      { key: "email.campaigns.enabled", enabled: true },
       { key: "api.access", enabled: true },
       { key: "ai.assistant", enabled: true },
       { key: "ai.advanced", enabled: true },
@@ -234,9 +248,11 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot.max", value: 10 },
       { key: "channels.telegram.personal.max", value: 5 },
       { key: "widgets.max", value: 10 },
+      { key: "channels.email.max", value: 10 },
       { key: "contacts.max", value: 50000 },
       { key: "broadcasts.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
       { key: "broadcast_recipients.monthly", value: 50000, resetPeriod: "MONTHLY" },
+      { key: "email.sends.monthly", value: 25000, resetPeriod: "MONTHLY" },
       { key: "automation.active.max", value: 50 },
       { key: "automation.executions.monthly", value: 50000, resetPeriod: "MONTHLY" },
       { key: "ai.credits.monthly", value: 10000, resetPeriod: "MONTHLY" },
@@ -273,6 +289,8 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot", enabled: true },
       { key: "channels.telegram.personal", enabled: true },
       { key: "channels.website_widget", enabled: true },
+      { key: "channels.email", enabled: true },
+      { key: "email.campaigns.enabled", enabled: true },
       { key: "api.access", enabled: true },
       { key: "ai.assistant", enabled: true },
       { key: "ai.advanced", enabled: true },
@@ -288,9 +306,11 @@ export const DEFAULT_PLAN_SEEDS: PlanSeedDefinition[] = [
       { key: "channels.telegram.bot.max", value: null, isUnlimited: true },
       { key: "channels.telegram.personal.max", value: null, isUnlimited: true },
       { key: "widgets.max", value: null, isUnlimited: true },
+      { key: "channels.email.max", value: null, isUnlimited: true },
       { key: "contacts.max", value: null, isUnlimited: true },
       { key: "broadcasts.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
       { key: "broadcast_recipients.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
+      { key: "email.sends.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
       { key: "automation.active.max", value: null, isUnlimited: true },
       { key: "automation.executions.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
       { key: "ai.credits.monthly", value: null, isUnlimited: true, resetPeriod: "MONTHLY" },
@@ -355,6 +375,38 @@ export async function seedPlansAndBilling(prisma: PrismaClient) {
           resetPeriod: l.resetPeriod ?? null,
         })),
       });
+    } else {
+      const currentVersion = await prisma.planVersion.findFirst({
+        where: { planId: existing.id, isCurrent: true },
+        include: { features: true, limits: true },
+      });
+      if (currentVersion) {
+        const existingFeatureKeys = new Set(currentVersion.features.map((f) => f.featureKey));
+        const missingFeatures = def.features.filter((f) => !existingFeatureKeys.has(f.key));
+        if (missingFeatures.length > 0) {
+          await prisma.planFeature.createMany({
+            data: missingFeatures.map((f) => ({
+              planVersionId: currentVersion.id,
+              featureKey: f.key,
+              enabled: f.enabled,
+            })),
+          });
+        }
+
+        const existingLimitKeys = new Set(currentVersion.limits.map((l) => l.limitKey));
+        const missingLimits = def.limits.filter((l) => !existingLimitKeys.has(l.key));
+        if (missingLimits.length > 0) {
+          await prisma.planLimit.createMany({
+            data: missingLimits.map((l) => ({
+              planVersionId: currentVersion.id,
+              limitKey: l.key,
+              limitValue: l.value,
+              isUnlimited: l.isUnlimited ?? false,
+              resetPeriod: l.resetPeriod ?? null,
+            })),
+          });
+        }
+      }
     }
   }
 

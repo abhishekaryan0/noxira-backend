@@ -38,6 +38,13 @@ import {
 } from "./modules/billing/subscription.routes.js";
 import { paymentsRouter } from "./modules/billing/payments.routes.js";
 import notificationRoutes from "./modules/notifications/notification.routes.js";
+import {
+  adminEmailRouter,
+  emailChannelRouter,
+  emailWebhookRouter,
+  emailWorkspaceRouter,
+  publicEmailRouter,
+} from "./modules/email/email.routes.js";
 
 export function createApp() {
   const app = express();
@@ -65,6 +72,7 @@ export function createApp() {
         if (
           req.originalUrl?.startsWith("/webhooks/meta/whatsapp") ||
           req.originalUrl?.startsWith("/api/v1/webhooks/meta/whatsapp") ||
+          req.originalUrl?.startsWith("/api/v1/webhooks/email") ||
           req.originalUrl?.startsWith("/api/v1/webhooks/payments") ||
           req.originalUrl?.startsWith("/api/v1/payments/webhook") ||
           req.originalUrl?.startsWith("/api/payments/webhook")
@@ -118,7 +126,12 @@ export function createApp() {
   app.post("/api/v1/webhooks/telegram/bot/:connectionIdentifier", handleTelegramBotWebhook);
   app.use("/api/v1/channels/telegram/bots", telegramBotRoutes);
   app.use("/api/v1/channels/telegram", telegramRoutes);
+  app.use("/api/v1/channels/email", emailChannelRouter);
   app.use("/api/v1/channels", channelsRoutes);
+  app.use("/api/v1/email", emailWorkspaceRouter);
+  app.use("/api/v1/public/email", publicEmailRouter);
+  app.use("/api/v1/webhooks/email", emailWebhookRouter);
+  app.use("/api/v1/admin/email", adminEmailRouter);
   app.use("/api/v1/admin/channels/telegram-bots", adminTelegramBotsRouter);
   app.get("/webhooks/meta/whatsapp", metaWhatsappWebhookController.verify);
   app.post("/webhooks/meta/whatsapp", metaWhatsappWebhookController.receive);

@@ -91,7 +91,7 @@ export const channelsController = {
       const input = z
         .object({
           customerId: z.string().optional(),
-          channelType: z.enum(["whatsapp", "messenger", "instagram", "telegram", "website_chat"]),
+          channelType: z.enum(["whatsapp", "messenger", "instagram", "telegram", "website_chat", "email"]),
           name: z.string().min(2).max(100),
           username: z.string().max(100).optional(),
           identifier: z.string().min(2).max(150),

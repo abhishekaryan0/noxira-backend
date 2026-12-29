@@ -29,6 +29,20 @@ const envSchema = z.object({
   PUBLIC_API_URL: z.string().optional().default(""),
   META_WHATSAPP_VERIFY_TOKEN: z.string().optional().default(""),
   META_APP_SECRET: z.string().optional().default(""),
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional().default(""),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional().default(""),
+  GOOGLE_OAUTH_REDIRECT_URI: z.string().optional().default(""),
+  MICROSOFT_OAUTH_CLIENT_ID: z.string().optional().default(""),
+  MICROSOFT_OAUTH_CLIENT_SECRET: z.string().optional().default(""),
+  MICROSOFT_OAUTH_REDIRECT_URI: z.string().optional().default(""),
+  MICROSOFT_OAUTH_TENANT_ID: z.string().optional().default("common"),
+  EMAIL_WEBHOOK_SECRET: z.string().optional().default(""),
+  SYSTEM_EMAIL_FROM: z.string().optional().default("Noxira <no-reply@noxira.in>"),
+  SYSTEM_RESEND_API_KEY: z.string().optional().default(""),
+  SYSTEM_SMTP_HOST: z.string().optional().default(""),
+  SYSTEM_SMTP_PORT: z.coerce.number().int().positive().optional().default(587),
+  SYSTEM_SMTP_USER: z.string().optional().default(""),
+  SYSTEM_SMTP_PASS: z.string().optional().default(""),
 });
 
 const parsed = envSchema.safeParse(process.env);

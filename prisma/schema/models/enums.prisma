@@ -44,6 +44,7 @@ enum SocialChannelType {
   INSTAGRAM
   TELEGRAM
   WEBSITE_CHAT
+  EMAIL
 }
 
 enum WidgetStatus {
@@ -168,6 +169,7 @@ enum BroadcastStatus {
   SENDING
   COMPLETED
   PAUSED
+  CANCELLED
   FAILED
 }
 
@@ -282,4 +284,48 @@ enum BillingNotificationType {
   WALLET_LOW_BALANCE
   WALLET_RECHARGED
   INVOICE_GENERATED
+}
+
+enum EmailMailboxProvider {
+  GMAIL
+  MICROSOFT
+  IMAP_SMTP
+}
+
+enum EmailSendingProviderType {
+  RESEND
+  SENDGRID
+  MAILGUN
+  AMAZON_SES
+  POSTMARK
+  CUSTOM_SMTP
+}
+
+enum EmailDomainStatus {
+  NOT_CONFIGURED
+  PENDING
+  VERIFIED
+  FAILED
+  NEEDS_ATTENTION
+}
+
+enum EmailSuppressionReason {
+  UNSUBSCRIBED
+  HARD_BOUNCE
+  SOFT_BOUNCE
+  SPAM_COMPLAINT
+  MANUAL
+}
+
+enum EmailDeliveryEventType {
+  QUEUED
+  SENT
+  DELIVERED
+  DEFERRED
+  BOUNCED
+  REJECTED
+  OPENED
+  CLICKED
+  UNSUBSCRIBED
+  COMPLAINED
 }

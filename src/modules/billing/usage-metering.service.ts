@@ -10,6 +10,8 @@ const USAGE_TYPE_TO_LIMIT_KEY: Record<string, string> = {
   INSTAGRAM_ACCOUNT: "channels.instagram.max",
   WHATSAPP_ACCOUNT: "channels.whatsapp.max",
   TELEGRAM_BOT: "channels.telegram.max",
+  EMAIL_ACCOUNT: "channels.email.max",
+  EMAIL_CAMPAIGN_SEND: "email.sends.monthly",
   WEBSITE_WIDGET: "widgets.max",
   CONTACT: "contacts.max",
   BROADCAST_CAMPAIGN: "broadcasts.monthly",
@@ -198,10 +200,12 @@ export const usageMeteringService = {
       waUsed,
       tgBotUsed,
       tgPersonalUsed,
+      emailMailboxesUsed,
       widgetsUsed,
       contactsUsed,
       broadcastsUsed,
       recipientsUsed,
+      emailSendsUsed,
       autoExecUsed,
       aiCreditsUsed,
       apiReqUsed,
@@ -214,10 +218,12 @@ export const usageMeteringService = {
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.whatsapp.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.telegram.bot.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "channels.telegram.personal.max"),
+      entitlementService.getCurrentResourceUsage(workspaceId, "channels.email.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "widgets.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "contacts.max"),
       entitlementService.getCurrentResourceUsage(workspaceId, "broadcasts.monthly", bounds.start),
       entitlementService.getCurrentResourceUsage(workspaceId, "broadcast_recipients.monthly", bounds.start),
+      entitlementService.getCurrentResourceUsage(workspaceId, "email.sends.monthly", bounds.start),
       entitlementService.getCurrentResourceUsage(workspaceId, "automation.executions.monthly", bounds.start),
       entitlementService.getCurrentResourceUsage(workspaceId, "ai.credits.monthly", bounds.start),
       entitlementService.getCurrentResourceUsage(workspaceId, "api.requests.monthly", bounds.start),
@@ -254,6 +260,7 @@ export const usageMeteringService = {
 
     const whatsappStats = { count: 0, totalCharge: 0, taxAmount: 0 };
     const smsStats = { count: 0, totalCharge: 0, taxAmount: 0 };
+    const emailStats = { count: 0, totalCharge: 0, taxAmount: 0 };
     for (const row of providerCostAgg) {
       if (row.reconciliationStatus === "REFUNDED" || row.reconciliationStatus === "FAILED") continue;
       if (row.channel === "whatsapp") {
@@ -264,6 +271,10 @@ export const usageMeteringService = {
         smsStats.count += row._count._all;
         smsStats.totalCharge += Number(row._sum.totalCharge || 0);
         smsStats.taxAmount += Number(row._sum.taxAmount || 0);
+      } else if (row.channel === "email") {
+        emailStats.count += row._count._all;
+        emailStats.totalCharge += Number(row._sum.totalCharge || 0);
+        emailStats.taxAmount += Number(row._sum.taxAmount || 0);
       }
     }
 
@@ -279,16 +290,19 @@ export const usageMeteringService = {
         whatsappAccounts: formatMetric("channels.whatsapp.max", waUsed),
         telegramBots: formatMetric("channels.telegram.bot.max", tgBotUsed, "channels.telegram.max"),
         telegramPersonal: formatMetric("channels.telegram.personal.max", tgPersonalUsed, "channels.telegram.max"),
+        emailMailboxes: formatMetric("channels.email.max", emailMailboxesUsed),
         websiteWidgets: formatMetric("widgets.max", widgetsUsed),
         contacts: formatMetric("contacts.max", contactsUsed),
         broadcastsMonthly: formatMetric("broadcasts.monthly", broadcastsUsed),
         broadcastRecipientsMonthly: formatMetric("broadcast_recipients.monthly", recipientsUsed),
+        emailSendsMonthly: formatMetric("email.sends.monthly", emailSendsUsed),
         automationExecutionsMonthly: formatMetric("automation.executions.monthly", autoExecUsed),
         apiRequestsMonthly: formatMetric("api.requests.monthly", apiReqUsed),
       },
       communicationUsage: {
         whatsapp: whatsappStats,
         sms: smsStats,
+        email: emailStats,
       },
       aiAndAddOnUsage: {
         aiCredits: formatMetric("ai.credits.monthly", aiCreditsUsed),

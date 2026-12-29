@@ -42,21 +42,26 @@ model CustomerProfile {
   templates          Template[]
   websiteWidgets     WebsiteWidget[]
 
-  subscriptions         Subscription[]
-  subscriptionHistories SubscriptionHistory[]
-  workspaceAddOns       WorkspaceAddOn[]
-  entitlementOverrides  EntitlementOverride[]
-  usageEvents           UsageEvent[]
-  usageCounters         UsageCounter[]
-  providerCosts         ProviderCost[]
-  wallet                Wallet?
-  payments              Payment[]
-  paymentMethods        PaymentMethod[]
-  billingAdjustments    BillingAdjustment[]
-  billingAddress        BillingAddress?
-  billingAuditLogs      BillingAuditLog[]
-  billingNotifications  BillingNotification[]
-  appNotifications      AppNotification[]
+  subscriptions           Subscription[]
+  subscriptionHistories   SubscriptionHistory[]
+  workspaceAddOns         WorkspaceAddOn[]
+  entitlementOverrides    EntitlementOverride[]
+  usageEvents             UsageEvent[]
+  usageCounters           UsageCounter[]
+  providerCosts           ProviderCost[]
+  wallet                  Wallet?
+  payments                Payment[]
+  paymentMethods          PaymentMethod[]
+  billingAdjustments      BillingAdjustment[]
+  billingAddress          BillingAddress?
+  billingAuditLogs        BillingAuditLog[]
+  billingNotifications    BillingNotification[]
+  appNotifications        AppNotification[]
+  emailSenderDomains      EmailSenderDomain[]
+  emailSuppressions       EmailSuppression[]
+  emailTemplates          EmailTemplate[]
+  emailCampaignRecipients EmailCampaignRecipient[]
+  emailDeliveryEvents     EmailDeliveryEvent[]
 
   @@index([email])
   @@index([mobile])

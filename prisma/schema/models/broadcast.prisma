@@ -42,6 +42,14 @@ model BroadcastCampaign {
   audienceFilter       Json?                 @map("audience_filter")
   selectedContactIds   String[]              @map("selected_contact_ids")
   messageContent       String                @map("message_content")
+  emailSubject         String?               @map("email_subject")
+  emailPreheader       String?               @map("email_preheader")
+  emailSenderName      String?               @map("email_sender_name")
+  emailFromAddress     String?               @map("email_from_address")
+  emailReplyTo         String?               @map("email_reply_to")
+  emailHtmlContent     String?               @map("email_html_content")
+  emailTemplateId      String?               @map("email_template_id") @db.Uuid
+  senderDomainId       String?               @map("sender_domain_id") @db.Uuid
   fallbackValues       Json?                 @map("fallback_values")
   attachments          Json?
   deliveryType         BroadcastDeliveryType @default(NOW) @map("delivery_type")
@@ -63,7 +71,8 @@ model BroadcastCampaign {
   createdAt            DateTime              @default(now()) @map("created_at")
   updatedAt            DateTime              @updatedAt @map("updated_at")
 
-  timeline BroadcastTimelineEvent[]
+  timeline        BroadcastTimelineEvent[]
+  emailRecipients EmailCampaignRecipient[]
 
   @@index([customerId, createdAt])
   @@index([status, scheduledTime])

@@ -115,6 +115,18 @@ export const inboxController = {
           clientMessageId: z.string().max(120).optional(),
           isInternalNote: z.boolean().optional(),
           attachments: z.array(z.unknown()).optional(),
+          emailOptions: z
+            .object({
+              to: z.array(z.string().email()).optional(),
+              cc: z.array(z.string().email()).optional(),
+              bcc: z.array(z.string().email()).optional(),
+              subject: z.string().max(240).optional(),
+              htmlBody: z.string().max(100000).optional(),
+              inReplyTo: z.string().max(500).optional(),
+              references: z.string().max(2000).optional(),
+              fromChannelId: z.string().uuid().optional(),
+            })
+            .optional(),
         })
         .parse(req.body);
       const msg = await inboxService.sendMessage(

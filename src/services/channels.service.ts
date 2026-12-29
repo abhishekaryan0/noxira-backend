@@ -216,6 +216,7 @@ export const channelsService = {
       WHATSAPP: { feature: "channels.whatsapp", limit: "channels.whatsapp.max" },
       TELEGRAM: { feature: "channels.telegram", limit: "channels.telegram.max" },
       WEBSITE_CHAT: { feature: "channels.website_widget", limit: "widgets.max" },
+      EMAIL: { feature: "channels.email", limit: "channels.email.max" },
     };
     const entKeys = channelKeyMap[typeUpper];
     if (entKeys) {

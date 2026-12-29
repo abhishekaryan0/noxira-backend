@@ -19,25 +19,34 @@ model ContactGroup {
 }
 
 model Contact {
-  id              String          @id @default(uuid()) @db.Uuid
-  customerId      String          @map("customer_id") @db.Uuid
-  customer        CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  groupId         String?         @map("group_id") @db.Uuid
-  group           ContactGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  groupName       String          @default("Regular Customers") @map("group_name")
-  name            String
-  mobile          String
-  email           String?
-  tags            String[]
-  smsConsent      Boolean         @default(true) @map("sms_consent")
-  whatsappConsent Boolean         @default(true) @map("whatsapp_consent")
-  isDnd           Boolean         @default(false) @map("is_dnd")
-  createdAt       DateTime        @default(now()) @map("created_at")
-  updatedAt       DateTime        @updatedAt @map("updated_at")
-  deletedAt       DateTime?       @map("deleted_at")
+  id                  String          @id @default(uuid()) @db.Uuid
+  customerId          String          @map("customer_id") @db.Uuid
+  customer            CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  groupId             String?         @map("group_id") @db.Uuid
+  group               ContactGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  groupName           String          @default("Regular Customers") @map("group_name")
+  name                String
+  mobile              String
+  email               String?
+  tags                String[]
+  smsConsent          Boolean         @default(true) @map("sms_consent")
+  whatsappConsent     Boolean         @default(true) @map("whatsapp_consent")
+  emailConsent         Boolean   @default(true) @map("email_consent")
+  emailConsentSource   String?   @map("email_consent_source")
+  emailConsentAt       DateTime? @map("email_consent_at")
+  emailConsentEvidence String?   @map("email_consent_evidence")
+  emailUnsubscribedAt  DateTime? @map("email_unsubscribed_at")
+  emailBounceStatus   String?         @map("email_bounce_status")
+  contactSource       String?         @map("contact_source")
+  lastEmailActivityAt DateTime?       @map("last_email_activity_at")
+  isDnd               Boolean         @default(false) @map("is_dnd")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+  deletedAt           DateTime?       @map("deleted_at")
 
   @@unique([customerId, mobile])
   @@index([customerId, mobile])
+  @@index([customerId, email])
   @@index([groupId])
   @@index([isDnd])
   @@map("contacts")
